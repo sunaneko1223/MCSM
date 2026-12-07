@@ -418,6 +418,8 @@ class AppSettingsPage(QWidget):
     def _remote(self) -> SetPanel:
         self.sw_ai = Switch()
         self.sw_ai.toggled.connect(self.ctl.set_ai_enabled)
+        self.android_btn = QPushButton("アプリの入手")
+        self.android_btn.clicked.connect(self.ctl.open_android)
         self.sw_web = Switch()
         self.sw_web.toggled.connect(self.ctl.set_web_enabled)
 
@@ -434,7 +436,11 @@ class AppSettingsPage(QWidget):
                     self.sw_ai,
                 ),
                 SetRow("Web版", "同じ Wi-Fi のスマホ・PC のブラウザからサーバーを操作します。", self.sw_web),
-                SetRow("Android版", "スマホからサーバーを操作します。", soon_sw(), soon=True),
+                SetRow(
+                    "Android版",
+                    "スマホのアプリからサーバーを操作します。Web版の入口を使うので、Web版をオンにすると使えます。",
+                    self.android_btn,
+                ),
                 SetRow("Discord連携", "Discordからサーバーの起動・停止や状態の確認をします。", soon_sw(), soon=True),
             ]
         )

@@ -150,7 +150,7 @@ class RemotePage(QWidget):
             b = QPushButton(t)
             b.setObjectName("SubTab")
             b.setCheckable(True)
-            b.setEnabled(t in ("AI連携", "Web版", "記録"))
+            b.setEnabled(t in ("AI連携", "Web版", "Android版", "記録"))
             if not b.isEnabled():
                 b.setToolTip("今後追加します")
             self.tab_group.addButton(b, i)
@@ -164,8 +164,11 @@ class RemotePage(QWidget):
         from .web_tab import WebTab
 
         self.web_tab = WebTab(ctl)
-        soon = [self._soon(t) for t in TABS[2:4]]
-        for w in (self.ai_tab, self.web_tab, *soon, self.log_tab):
+        from .android_tab import AndroidTab
+
+        self.android_tab = AndroidTab()
+        soon = [self._soon(t) for t in TABS[3:4]]
+        for w in (self.ai_tab, self.web_tab, self.android_tab, *soon, self.log_tab):
             self.stack.addWidget(w)
         v.addWidget(self.stack, 1)
         self.tab_group.idClicked.connect(self.show_tab)

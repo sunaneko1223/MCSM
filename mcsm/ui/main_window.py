@@ -269,6 +269,29 @@ class MainWindow(QMainWindow):
         self.settings_page.set_web_enabled(on)
         self._update_remote_rail()
 
+    def open_android(self) -> None:
+        """アプリ設定の「アプリの入手」: API & Remote の Android版タブへ(Web版がオフならオンにするか聞く)。"""
+
+        def go(_cfg=None) -> None:
+            self.rail["remote"].setVisible(True)
+            self.go_page(PAGE_REMOTE)
+            self.remote_page.show_tab(2)
+
+        if getattr(self, "_remote_on", {}).get("web"):
+            go()
+            return
+        r = QMessageBox.question(self, "Android版", "Android のアプリは Web版の入口を使います。Web版をオンにしますか?")
+        if r != QMessageBox.StandardButton.Yes:
+            return
+
+        def done(cfg: dict) -> None:
+            self.got_web_config(cfg)
+            go()
+            if cfg.get("error"):
+                QMessageBox.warning(self, "Web版", cfg["error"])
+
+        self.call("PUT", "/web/config", {"enabled": True}, on=done, on_err=lambda e: QMessageBox.warning(self, "Web版", str(e)))
+
     def set_web_enabled(self, on: bool) -> None:
         def done(cfg: dict) -> None:
             if on:

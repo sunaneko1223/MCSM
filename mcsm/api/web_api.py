@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import re
@@ -69,6 +70,13 @@ RULES: list[tuple[str, str, str]] = [
     ("GET", r"/pocketmine/[^/]+/php", ADMIN),
     ("POST", r"/servers/create", ADMIN),
     ("POST", r"/jobs/[^/]+/cancel", ADMIN),
+    # Web版のアカウント・端末の管理(スマホのアプリの「API & Remote」から。管理者だけ)
+    ("GET", r"/web/overview", ADMIN),
+    ("POST", r"/web/invites", ADMIN),
+    ("POST", r"/web/pending/[^/]+", ADMIN),
+    ("PUT", r"/web/accounts/[^/]+", ADMIN),
+    ("DELETE", r"/web/accounts/[^/]+", ADMIN),
+    ("DELETE", r"/web/devices/[^/]+", ADMIN),
     # ここにないもの(AI連携・コアの終了・ファイアウォール(PCで管理者の確認が出る)・
     # PCのファイルの場所を指定する操作(取り込み・書き出し・ファイルから追加)など)は通さない
 ]
@@ -208,6 +216,14 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         st = auth.status(request.cookies.get(COOKIE))
         if st["state"] == "ok":
             st["pc"] = service.pc_name() if hasattr(service, "pc_name") else ""
+            st["api"] = 1  # スマホのアプリが、PC の MCSM の新しさを見るため
+            # PC につなげるアドレス(インターネット用を先に)。アプリが覚えて、つながる方を使う
+            addrs: list[str] = []
+            with contextlib.suppress(Exception):
+                addrs += list(local_app.state.web_ext.urls())
+            with contextlib.suppress(Exception):
+                addrs += list(local_app.state.web.info()["addresses"])
+            st["addresses"] = addrs
         return st
 
     @app.post("/web/api/auth/logout")
@@ -370,8 +386,11 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                 elif t == "job":
                     if not can_see(acc, str((d.get("job") or {}).get("name", ""))):
                         continue
+                elif t in ("web_pending", "ai_confirm"):
+                    if acc.get("role") != "admin":
+                        continue  # 新しい端末・AIの確認は管理者だけに(知らせるだけ。AIの確認の返事は PC で)
                 elif t != "servers":
-                    continue  # AI連携などは送らない
+                    continue  # AI連携の記録などは送らない
                 await ws.send_json(d)
         except (WebSocketDisconnect, RuntimeError):
             pass

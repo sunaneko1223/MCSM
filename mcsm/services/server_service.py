@@ -1365,6 +1365,13 @@ class ServerService:
         self._ext_check[name] = res
         return res
 
+    @staticmethod
+    def pc_name() -> str:
+        """この PC の名前(スマホのアプリ・Web版に出す)。"""
+        import socket as _socket
+
+        return _socket.gethostname()
+
     def public_addresses(self, name: str) -> dict:
         """友達に伝えるアドレス(開いているもの・外から確かめられたものだけ)。"""
         m = self._managers.get(name)
