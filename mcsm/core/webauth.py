@@ -1,0 +1,431 @@
+"""Web版のアカウントと端末。
+
+流れ(ユーザー指定):
+    1. PC で招待リンク(QR)を作る
+    2. Web でアカウントを作る(名前とパスワード)
+    3. PC で許可する(このとき役割とサーバーを決める)
+新しい端末でログインしたときも、最初の1回だけ PC で許可する。
+
+- パスワードは scrypt のハッシュだけを持つ
+- 端末ごとにランダムなトークン(クッキー)。保存するのはハッシュだけ
+- 許可の画面には6桁の確認コードを出し、端末の画面と見比べてもらう(なりすまし対策)
+- ログインを何度も間違えたら、しばらく止める
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+ROLES = {"admin": "管理者", "operator": "オペレーター", "viewer": "見るだけ"}
+NAME_RE = re.compile(r"^[A-Za-z0-9_]{3,16}$")
+MIN_PASSWORD = 8
+INVITE_TTL = 24 * 3600
+PENDING_TTL = 5 * 60
+FAIL_LIMIT = 5  # これだけ間違えたら
+FAIL_LOCK = 5 * 60  # この間ログインを止める(秒)
+
+
+class AuthError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _h(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def hash_password(pw: str, salt: bytes | None = None) -> str:
+    salt = salt or os.urandom(16)
+    d = hashlib.scrypt(pw.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    return f"scrypt${salt.hex()}${d.hex()}"
+
+
+def check_password(pw: str, stored: str) -> bool:
+    try:
+        kind, salt, digest = stored.split("$")
+        if kind != "scrypt":
+            return False
+        return hmac.compare_digest(hash_password(pw, bytes.fromhex(salt)).split("$")[2], digest)
+    except (ValueError, TypeError):
+        return False
+
+
+def device_label(ua: str) -> str:
+    """User-Agent から「Android・Chrome」のような名前。"""
+    ua = ua or ""
+    os_ = (
+        "iPhone"
+        if "iPhone" in ua
+        else "iPad"
+        if "iPad" in ua
+        else "Android"
+        if "Android" in ua
+        else "Windows"
+        if "Windows" in ua
+        else "Mac"
+        if "Mac OS" in ua
+        else "Linux"
+        if "Linux" in ua
+        else "不明"
+    )
+    br = (
+        "Edge"
+        if "Edg/" in ua
+        else "Firefox"
+        if "Firefox" in ua
+        else "Chrome"
+        if "Chrome" in ua or "CriOS" in ua
+        else "Safari"
+        if "Safari" in ua
+        else "ブラウザ"
+    )
+    return f"{os_}・{br}"
+
+
+class WebAuth:
+    """アカウント・端末・招待・許可待ちを1つのファイル(web/accounts.json)に持つ。"""
+
+    def __init__(self, folder: Path, clock=time.time) -> None:
+        self.dir = Path(folder)
+        self.path = self.dir / "accounts.json"
+        self.clock = clock
+        self._lock = threading.RLock()
+        self._fails: dict[str, list[float]] = {}  # IP・名前 → 間違えた時刻
+        self.on_pending = None  # 許可待ちができたら呼ぶ(GUIに知らせる)
+        self.data = self._load()
+
+    # ---- 保存 ----
+    def _load(self) -> dict:
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                for k in ("accounts", "devices", "invites", "pending"):
+                    d.setdefault(k, [])
+                d.setdefault("config", {})
+                return d
+        except (OSError, ValueError):
+            pass
+        return {"config": {}, "accounts": [], "devices": [], "invites": [], "pending": []}
+
+    def _save(self) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        os.replace(tmp, self.path)
+
+    def _gc(self) -> None:
+        now = self.clock()
+        self.data["invites"] = [i for i in self.data["invites"] if i["expires"] > now and not i.get("used")]
+        self.data["pending"] = [p for p in self.data["pending"] if p["expires"] > now]
+        # 許可されないまま期限が切れたアカウント・端末は消す
+        live_acc = {p["account"] for p in self.data["pending"]}
+        self.data["accounts"] = [a for a in self.data["accounts"] if a["approved"] or a["id"] in live_acc]
+        acc_ids = {a["id"] for a in self.data["accounts"]}
+        live_dev = {p["device"] for p in self.data["pending"]}
+        self.data["devices"] = [d for d in self.data["devices"] if d["account"] in acc_ids and (d["approved"] or d["id"] in live_dev)]
+
+    # ---- 設定(PCの画面から) ----
+    def config(self) -> dict:
+        c = self.data["config"]
+        return {"enabled": bool(c.get("enabled", False)), "port": int(c.get("port", 8790))}
+
+    def set_config(self, enabled: bool | None = None, port: int | None = None) -> dict:
+        with self._lock:
+            if port is not None:
+                if not 1024 <= int(port) <= 65535:
+                    raise AuthError("bad_port", "ポートは 1024〜65535 にしてください")
+                self.data["config"]["port"] = int(port)
+            if enabled is not None:
+                self.data["config"]["enabled"] = bool(enabled)
+            self._save()
+            return self.config()
+
+    # ---- 招待 ----
+    def create_invite(self) -> str:
+        """招待のトークン(URL に入れる)。24時間・1人だけ。"""
+        token = secrets.token_urlsafe(18)
+        with self._lock:
+            self._gc()
+            self.data["invites"].append({"hash": _h(token), "expires": self.clock() + INVITE_TTL, "used": False})
+            self._save()
+        return token
+
+    def invite_ok(self, token: str) -> bool:
+        with self._lock:
+            self._gc()
+            return any(hmac.compare_digest(i["hash"], _h(token)) for i in self.data["invites"])
+
+    # ---- 失敗の数え方 ----
+    def _check_fails(self, key: str) -> None:
+        now = self.clock()
+        fails = [t for t in self._fails.get(key, []) if now - t < FAIL_LOCK]
+        self._fails[key] = fails
+        if len(fails) >= FAIL_LIMIT:
+            wait = int(FAIL_LOCK - (now - fails[0])) // 60 + 1
+            raise AuthError("locked", f"何度も間違えたので、{wait}分ほど待ってから試してください")
+
+    def _fail(self, key: str) -> None:
+        self._fails.setdefault(key, []).append(self.clock())
+
+    # ---- 端末と許可待ち ----
+    def _new_device(self, account_id: str, ua: str, ip: str) -> tuple[dict, str]:
+        token = secrets.token_urlsafe(32)
+        dev = {
+            "id": secrets.token_hex(6),
+            "account": account_id,
+            "hash": _h(token),
+            "label": device_label(ua),
+            "ip": ip,
+            "created": self.clock(),
+            "last_seen": self.clock(),
+            "approved": False,
+            "session": True,
+        }
+        self.data["devices"].append(dev)
+        return dev, token
+
+    def _new_pending(self, kind: str, account: dict, dev: dict) -> dict:
+        p = {
+            "id": secrets.token_hex(6),
+            "kind": kind,  # account(新しいアカウント)/ device(新しい端末)
+            "account": account["id"],
+            "device": dev["id"],
+            "name": account["name"],
+            "label": dev["label"],
+            "ip": dev["ip"],
+            "code": f"{secrets.randbelow(1_000_000):06d}",
+            "expires": self.clock() + PENDING_TTL,
+        }
+        self.data["pending"].append(p)
+        return p
+
+    def _notify(self, p: dict) -> None:
+        if self.on_pending:
+            try:
+                self.on_pending(self.public_pending(p))
+            except Exception:
+                pass
+
+    @staticmethod
+    def public_pending(p: dict) -> dict:
+        return {k: p[k] for k in ("id", "kind", "name", "label", "ip", "code", "expires")}
+
+    def signup(self, invite: str, name: str, password: str, ua: str, ip: str) -> tuple[str, dict]:
+        """招待からアカウントを作る。(端末のトークン, 許可待ち)を返す。"""
+        if not NAME_RE.match(name or ""):
+            raise AuthError("bad_name", "名前は英数字と _ の3〜16文字にしてください")
+        if len(password or "") < MIN_PASSWORD:
+            raise AuthError("bad_password", f"パスワードは{MIN_PASSWORD}文字以上にしてください")
+        with self._lock:
+            self._gc()
+            inv = next((i for i in self.data["invites"] if hmac.compare_digest(i["hash"], _h(invite or ""))), None)
+            if inv is None:
+                raise AuthError("bad_invite", "招待リンクが使えません(期限切れ・使用済み)。PC でもう一度作ってもらってください")
+            if any(a["name"].lower() == name.lower() for a in self.data["accounts"]):
+                raise AuthError("name_taken", "その名前はもう使われています")
+            inv["used"] = True
+            acc = {
+                "id": secrets.token_hex(6),
+                "name": name,
+                "pw": hash_password(password),
+                "role": "viewer",
+                "servers": [],
+                "approved": False,
+                "created": self.clock(),
+            }
+            self.data["accounts"].append(acc)
+            dev, token = self._new_device(acc["id"], ua, ip)
+            p = self._new_pending("account", acc, dev)
+            self._save()
+        self._notify(p)
+        return token, self.public_pending(p)
+
+    def login(self, name: str, password: str, device_token: str | None, ua: str, ip: str) -> tuple[str, dict | None]:
+        """(端末のトークン, 許可待ち)。許可済みの端末なら許可待ちは None。"""
+        with self._lock:
+            for key in (f"ip:{ip}", f"name:{(name or '').lower()}"):
+                self._check_fails(key)
+            self._gc()
+            acc = next((a for a in self.data["accounts"] if a["name"].lower() == (name or "").lower()), None)
+            if acc is None or not check_password(password or "", acc["pw"]):
+                self._fail(f"ip:{ip}")
+                self._fail(f"name:{(name or '').lower()}")
+                raise AuthError("bad_login", "名前かパスワードが違います")
+            dev = self._device(device_token) if device_token else None
+            if dev is not None and dev["account"] == acc["id"] and dev["approved"] and acc["approved"]:
+                dev["session"] = True
+                dev["last_seen"], dev["ip"] = self.clock(), ip
+                self._save()
+                return device_token or "", None
+            # 新しい端末(またはまだ許可されていない): PC の許可がいる
+            old = next((p for p in self.data["pending"] if dev is not None and p["device"] == dev["id"]), None)
+            if old is not None:
+                return device_token or "", self.public_pending(old)
+            if not acc["approved"]:
+                raise AuthError("not_approved", "このアカウントはまだ PC で許可されていません")
+            dev, token = self._new_device(acc["id"], ua, ip)
+            p = self._new_pending("device", acc, dev)
+            self._save()
+        self._notify(p)
+        return token, self.public_pending(p)
+
+    def _device(self, token: str | None) -> dict | None:
+        if not token:
+            return None
+        h = _h(token)
+        return next((d for d in self.data["devices"] if hmac.compare_digest(d["hash"], h)), None)
+
+    def session(self, token: str | None, ip: str = "") -> dict | None:
+        """クッキーのトークン → ログイン中のアカウント(なければ None)。"""
+        with self._lock:
+            dev = self._device(token)
+            if dev is None or not dev["approved"] or not dev.get("session", True):
+                return None
+            acc = next((a for a in self.data["accounts"] if a["id"] == dev["account"] and a["approved"]), None)
+            if acc is None:
+                return None
+            now = self.clock()
+            if now - dev.get("last_seen", 0) > 60:  # 書き込みを減らす
+                dev["last_seen"], dev["ip"] = now, ip or dev["ip"]
+                self._save()
+            return {"account": acc, "device": dev}
+
+    def status(self, token: str | None) -> dict:
+        """Web の画面用: ok / pending(確認コード)/ none。"""
+        with self._lock:
+            self._gc()
+            dev = self._device(token)
+            if dev is None:
+                return {"state": "none"}
+            p = next((p for p in self.data["pending"] if p["device"] == dev["id"]), None)
+            if p is not None:
+                return {"state": "pending", "code": p["code"], "kind": p["kind"], "expires": p["expires"]}
+            s = self.session(token)
+            if s is None:
+                return {"state": "none"}
+            a = s["account"]
+            return {"state": "ok", "account": self.public_account(a), "device": dev["label"]}
+
+    def logout(self, token: str | None) -> None:
+        with self._lock:
+            dev = self._device(token)
+            if dev is not None:
+                if dev["approved"]:
+                    dev["session"] = False  # 端末は覚えておく(次はパスワードだけで入れる)
+                else:
+                    self.data["devices"].remove(dev)
+                    self.data["pending"] = [p for p in self.data["pending"] if p["device"] != dev["id"]]
+                self._save()
+
+    # ---- PC からの操作 ----
+    def decide(self, pending_id: str, approve: bool, role: str | None = None, servers: list[str] | str | None = None) -> None:
+        with self._lock:
+            self._gc()
+            p = next((p for p in self.data["pending"] if p["id"] == pending_id), None)
+            if p is None:
+                raise AuthError("not_found", "その許可待ちは見つかりません(期限切れ)")
+            self.data["pending"].remove(p)
+            acc = next(a for a in self.data["accounts"] if a["id"] == p["account"])
+            dev = next(d for d in self.data["devices"] if d["id"] == p["device"])
+            if not approve:
+                self.data["devices"].remove(dev)
+                if p["kind"] == "account":
+                    self.data["accounts"].remove(acc)
+                self._save()
+                return
+            if p["kind"] == "account":
+                self._set_role(acc, role or "viewer", servers if servers is not None else [])
+                acc["approved"] = True
+            dev["approved"] = True
+            self._save()
+
+    @staticmethod
+    def _set_role(acc: dict, role: str, servers) -> None:
+        if role not in ROLES:
+            raise AuthError("bad_role", "役割が正しくありません")
+        acc["role"] = role
+        if role == "admin" or servers == "*":
+            acc["servers"] = "*"  # 管理者はいつもすべてのサーバー
+        else:
+            acc["servers"] = [str(s) for s in servers or []]
+
+    def update_account(self, account_id: str, role: str, servers) -> None:
+        with self._lock:
+            acc = next((a for a in self.data["accounts"] if a["id"] == account_id), None)
+            if acc is None:
+                raise AuthError("not_found", "アカウントが見つかりません")
+            self._set_role(acc, role, servers)
+            self._save()
+
+    def delete_account(self, account_id: str) -> None:
+        with self._lock:
+            self.data["accounts"] = [a for a in self.data["accounts"] if a["id"] != account_id]
+            self.data["devices"] = [d for d in self.data["devices"] if d["account"] != account_id]
+            self.data["pending"] = [p for p in self.data["pending"] if p["account"] != account_id]
+            self._save()
+
+    def delete_device(self, device_id: str) -> None:
+        with self._lock:
+            self.data["devices"] = [d for d in self.data["devices"] if d["id"] != device_id]
+            self.data["pending"] = [p for p in self.data["pending"] if p["device"] != device_id]
+            self._save()
+
+    def rename_server(self, old: str, new: str) -> None:
+        with self._lock:
+            for a in self.data["accounts"]:
+                if isinstance(a["servers"], list) and old in a["servers"]:
+                    a["servers"] = [new if s == old else s for s in a["servers"]]
+            self._save()
+
+    @staticmethod
+    def public_account(a: dict) -> dict:
+        return {"id": a["id"], "name": a["name"], "role": a["role"], "role_label": ROLES[a["role"]], "servers": a["servers"]}
+
+    def overview(self) -> dict:
+        """PC の画面用: アカウント・端末・許可待ち。"""
+        with self._lock:
+            self._gc()
+            accs = []
+            for a in self.data["accounts"]:
+                if not a["approved"]:
+                    continue
+                devs = [d for d in self.data["devices"] if d["account"] == a["id"] and d["approved"]]
+                accs.append(self.public_account(a) | {"devices": len(devs), "created": a["created"]})
+            devices = []
+            for d in self.data["devices"]:
+                a = next((x for x in self.data["accounts"] if x["id"] == d["account"]), None)
+                if d["approved"] and a is not None:
+                    devices.append(
+                        {
+                            "id": d["id"],
+                            "account": a["name"],
+                            "label": d["label"],
+                            "ip": d["ip"],
+                            "last_seen": d["last_seen"],
+                            "session": d.get("session", True),
+                        }
+                    )
+            return {
+                "accounts": accs,
+                "devices": sorted(devices, key=lambda x: -x["last_seen"]),
+                "pending": [self.public_pending(p) for p in self.data["pending"]],
+            }
+
+
+def can_see(account: dict, server: str) -> bool:
+    s = account.get("servers")
+    return account.get("role") == "admin" or s == "*" or (isinstance(s, list) and server in s)
