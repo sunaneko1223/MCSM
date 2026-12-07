@@ -15,7 +15,7 @@ rem 起動を速くするため、先にPythonファイルを変換しておく(失敗しても起動はできる)
 
 :run
 rem あとから増えた部品(QR コード・証明書)がなければ入れる
-".venv\Scripts\python.exe" -c "import segno, cryptography" >nul 2>&1 && goto start
+".venv\Scripts\python.exe" -c "import segno, cryptography, discord" >nul 2>&1 && goto start
 echo MCSM の更新で増えた部品を入れています。少し待ってください...
 ".venv\Scripts\python.exe" -m pip install -q -e ".[gui]"
 :start

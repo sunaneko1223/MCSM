@@ -391,6 +391,12 @@ class WebAuth:
                     a["servers"] = [new if s == old else s for s in a["servers"]]
             self._save()
 
+    def account(self, account_id: str) -> dict | None:
+        """許可済みのアカウント(写し)。Discord 連携のリンクから使う。"""
+        with self._lock:
+            a = next((x for x in self.data["accounts"] if x["id"] == account_id and x["approved"]), None)
+            return dict(a) if a else None
+
     @staticmethod
     def public_account(a: dict) -> dict:
         return {"id": a["id"], "name": a["name"], "role": a["role"], "role_label": ROLES[a["role"]], "servers": a["servers"]}

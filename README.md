@@ -9,6 +9,7 @@ Windows で Minecraft のサーバーを作って、動かして、管理する�
 - **ポート開放**: UPnP(IPv4 の転送・IPv6 の穴あけ)と Windows ファイアウォール
 - **AI連携**: ローカル MCP サーバーとして Claude Desktop などから操作(できることは画面で細かく許可)
 - **Web版**: スマホ・PC のブラウザから操作。招待リンク → Web でアカウント作成 → PC で許可。役割(管理者・オペレーター・見るだけ)とサーバーごとの許可
+- **Discord 連携**: 自分で作った Bot(通知・チャットの橋渡し・/mcsm コマンド・コンソールのチャンネル、ロールやアカウントで権限)か、Webhook だけ(通知とチャット)
 - **インターネットから使う**: HTTPS(Let's Encrypt の IP アドレス証明書・自分のドメイン・自分で用意した証明書)。外部サービスのアカウントは不要
 
 Android アプリは [MCSM-Android](https://github.com/sunaneko1223/MCSM-Android) で作っています。

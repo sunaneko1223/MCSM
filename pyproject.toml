@@ -3,7 +3,7 @@ name = "mcsm"
 version = "0.1.0"
 description = "MCSM - Minecraft Server Manager"
 requires-python = ">=3.11"
-dependencies = ["psutil", "fastapi", "uvicorn[standard]", "httpx", "websockets", "cryptography"]
+dependencies = ["psutil", "fastapi", "uvicorn[standard]", "httpx", "websockets", "cryptography", "discord.py"]
 
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.7", "segno"]

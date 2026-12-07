@@ -224,6 +224,27 @@ class PluginAddBody(BaseModel):
     path: str
 
 
+class DiscordBody(BaseModel):
+    enabled: bool | None = None
+    mode: str | None = None
+    token: str | None = None
+    servers: dict | None = None
+    roles: list | None = None
+
+
+class DiscordTokenBody(BaseModel):
+    token: str
+
+
+class DiscordLinkBody(BaseModel):
+    code: str
+    account: str
+
+
+class DiscordTestBody(BaseModel):
+    server: str
+
+
 class WebConfigBody(BaseModel):
     enabled: bool | None = None
     port: int | None = None
@@ -383,11 +404,14 @@ def create_app(
         scheduler.start()
         metrics.start()
         port_task = asyncio.get_running_loop().create_task(_renew_ports())
+        if discord_bridge.cfg["enabled"]:
+            asyncio.get_running_loop().create_task(discord_bridge.start())
         if web_host_enabled and webauth.config()["enabled"]:
             await web_box["host"].start()
             if web_box["ext"].config()["enabled"]:
                 asyncio.get_running_loop().create_task(web_box["ext"].start())  # 証明書を待つと起動が遅くなるので後ろで
         yield
+        await discord_bridge.stop()
         await web_box["ext"].stop()
         await web_box["host"].stop()
         await scheduler.stop()
@@ -413,6 +437,14 @@ def create_app(
     app.state.web_ext = web_box["ext"]
     app.state.web = web_box["host"]
     app.state.webauth = webauth
+    from .discord_bridge import DiscordBridge, DiscordError, check_token
+
+    discord_bridge = DiscordBridge(service, webauth, service.registry_path.parent / "discord")
+    app.state.discord = discord_bridge
+
+    @app.exception_handler(DiscordError)
+    async def _dc_err(_: Request, exc: DiscordError):
+        return JSONResponse({"error": exc.code, "message": exc.message}, status_code=404 if exc.code == "not_found" else 400)
 
     @app.exception_handler(AuthError)
     async def _auth_err(_: Request, exc: AuthError):
@@ -520,6 +552,7 @@ def create_app(
             service.set_description(name, body.description)
         if body.name is not None and body.name.strip() != name:
             new = service.rename_server(name, body.name)
+            discord_bridge.rename_server(name, new)
         return {"name": new}
 
     @app.post("/api/v1/servers/{name}/icon", dependencies=[r])
@@ -931,6 +964,52 @@ def create_app(
             await web_box["ext"].stop()
             await host.stop()
         return host.info()
+
+    # ---- Discord 連携 ----
+    @app.get("/api/v1/discord", dependencies=[r])
+    async def discord_info():
+        return discord_bridge.info()
+
+    @app.put("/api/v1/discord", dependencies=[r])
+    async def discord_set(body: DiscordBody):
+        before = (discord_bridge.cfg["enabled"], discord_bridge.cfg["mode"], discord_bridge.cfg["token"])
+        if body.token:  # 新しいトークン: 先に確かめて、招待リンクのための ID を覚える
+            me = await check_token(body.token)
+            discord_bridge.set_config(token=body.token, app_id=me["id"])
+        elif body.token == "":
+            discord_bridge.set_config(token="")
+        discord_bridge.set_config(enabled=body.enabled, mode=body.mode, servers=body.servers, roles=body.roles)
+        after = (discord_bridge.cfg["enabled"], discord_bridge.cfg["mode"], discord_bridge.cfg["token"])
+        if after != before:
+            if after[0]:
+                await discord_bridge.start()
+            else:
+                await discord_bridge.stop()
+        return discord_bridge.info()
+
+    @app.post("/api/v1/discord/check", dependencies=[r])
+    async def discord_check(body: DiscordTokenBody):
+        return await check_token(body.token)
+
+    @app.get("/api/v1/discord/catalog", dependencies=[r])
+    async def discord_catalog():
+        return discord_bridge.catalog()
+
+    @app.post("/api/v1/discord/links", dependencies=[r])
+    async def discord_link(body: DiscordLinkBody):
+        return discord_bridge.link(body.code, body.account)
+
+    @app.delete("/api/v1/discord/links/{discord_id}", dependencies=[r])
+    async def discord_unlink(discord_id: str):
+        discord_bridge.unlink(discord_id)
+        return discord_bridge.info()
+
+    @app.post("/api/v1/discord/test", dependencies=[r])
+    async def discord_test(body: DiscordTestBody):
+        if not discord_bridge.running:
+            raise DiscordError("off", "Discord 連携が動いていません")
+        discord_bridge.notify(body.server, "test", "MCSM からのテスト通知です", f"{body.server} の通知はこのチャンネルに届きます")
+        return {"ok": True}
 
     # ---- Web版をインターネットから(HTTPS)----
     @app.get("/api/v1/web/external", dependencies=[r])

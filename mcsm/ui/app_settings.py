@@ -422,11 +422,8 @@ class AppSettingsPage(QWidget):
         self.android_btn.clicked.connect(self.ctl.open_android)
         self.sw_web = Switch()
         self.sw_web.toggled.connect(self.ctl.set_web_enabled)
-
-        def soon_sw() -> Switch:
-            w = Switch()
-            w.setEnabled(False)
-            return w
+        self.sw_discord = Switch()
+        self.sw_discord.toggled.connect(self.ctl.set_discord_enabled)
 
         return SetPanel(
             [
@@ -441,7 +438,7 @@ class AppSettingsPage(QWidget):
                     "スマホのアプリからサーバーを操作します。Web版の入口を使うので、Web版をオンにすると使えます。",
                     self.android_btn,
                 ),
-                SetRow("Discord連携", "Discordからサーバーの起動・停止や状態の確認をします。", soon_sw(), soon=True),
+                SetRow("Discord連携", "Discord に通知を送ったり、Discord からサーバーの起動・停止やチャットをします。", self.sw_discord),
             ]
         )
 
@@ -449,6 +446,11 @@ class AppSettingsPage(QWidget):
         self.sw_web.blockSignals(True)
         self.sw_web.setChecked(on)
         self.sw_web.blockSignals(False)
+
+    def set_discord_enabled(self, on: bool) -> None:
+        self.sw_discord.blockSignals(True)
+        self.sw_discord.setChecked(on)
+        self.sw_discord.blockSignals(False)
 
     def set_ai_enabled(self, on: bool) -> None:
         self.sw_ai.blockSignals(True)

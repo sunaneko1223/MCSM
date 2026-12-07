@@ -253,7 +253,7 @@ class MainWindow(QMainWindow):
         self._update_remote_rail()
 
     def _update_remote_rail(self) -> None:
-        """AI連携・Web版のどれかが有効なら、左のメニューに「API & Remote」を出す。"""
+        """AI連携・Web版・Discord 連携のどれかが有効なら、左のメニューに「API & Remote」を出す。"""
         on = any(getattr(self, "_remote_on", {}).values())
         self.rail["remote"].setVisible(on)
         if not on and self.stack.currentIndex() == PAGE_REMOTE:
@@ -311,6 +311,27 @@ class MainWindow(QMainWindow):
             {"enabled": on},
             on=done,
             on_err=lambda e: (QMessageBox.warning(self, "Web版", str(e)), self.settings_page.set_web_enabled(not on)),
+        )
+
+    def got_discord_config(self, cfg: dict) -> None:
+        on = bool(cfg.get("enabled"))
+        self._remote_on = {**getattr(self, "_remote_on", {}), "discord": on}
+        self.settings_page.set_discord_enabled(on)
+        self._update_remote_rail()
+
+    def set_discord_enabled(self, on: bool) -> None:
+        def done(cfg: dict) -> None:
+            self.got_discord_config(cfg)
+            if on:
+                self.go_page(PAGE_REMOTE)
+                self.remote_page.show_tab(3)
+
+        self.call(
+            "PUT",
+            "/discord",
+            {"enabled": on},
+            on=done,
+            on_err=lambda e: (QMessageBox.warning(self, "Discord 連携", str(e)), self.settings_page.set_discord_enabled(not on)),
         )
 
     def set_ai_enabled(self, on: bool) -> None:
@@ -609,6 +630,7 @@ class MainWindow(QMainWindow):
             self._got_servers(ev["servers"])
             self.call("GET", "/ai/config", on=self._got_ai_config, on_err=lambda _e: None)
             self.call("GET", "/web/config", on=self.got_web_config, on_err=lambda _e: None)
+            self.call("GET", "/discord", on=self.got_discord_config, on_err=lambda _e: None)
             self.call("GET", "/java/config", on=self.set_java_auto, on_err=lambda _e: None)
         elif t == "web_pending":
             QTimer.singleShot(0, lambda e=ev: self._web_pending(e["pending"]))

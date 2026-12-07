@@ -1,6 +1,7 @@
 """API & Remote の専用ページ(有効/無効はアプリ設定、細かい設定はここ)。
 
 タブ: AI連携 / Web版 / Android版 / Discord / 記録
+- Discord: つなぎ方(Bot / Webhook)・サーバーごとのチャンネル・操作できる人
 - AI連携: つないでいるAIアプリ(+ で追加・外す)と「AIにできること」
 - 記録: AIがいつ・どのアプリから・何をしたか
 """
@@ -150,7 +151,7 @@ class RemotePage(QWidget):
             b = QPushButton(t)
             b.setObjectName("SubTab")
             b.setCheckable(True)
-            b.setEnabled(t in ("AI連携", "Web版", "Android版", "記録"))
+            b.setEnabled(True)
             if not b.isEnabled():
                 b.setToolTip("今後追加します")
             self.tab_group.addButton(b, i)
@@ -167,19 +168,14 @@ class RemotePage(QWidget):
         from .android_tab import AndroidTab
 
         self.android_tab = AndroidTab()
-        soon = [self._soon(t) for t in TABS[3:4]]
-        for w in (self.ai_tab, self.web_tab, self.android_tab, *soon, self.log_tab):
+        from .discord_tab import DiscordTab
+
+        self.discord_tab = DiscordTab(ctl)
+        for w in (self.ai_tab, self.web_tab, self.android_tab, self.discord_tab, self.log_tab):
             self.stack.addWidget(w)
         v.addWidget(self.stack, 1)
         self.tab_group.idClicked.connect(self.show_tab)
         self.show_tab(0)
-
-    def _soon(self, name: str) -> QWidget:
-        w = QWidget()
-        lv = QVBoxLayout(w)
-        lv.addWidget(_lb(f"{name}は今後追加します。", "Muted"))
-        lv.addStretch(1)
-        return w
 
     def show_tab(self, i: int) -> None:
         self.tab_btns[i].setChecked(True)
@@ -189,6 +185,8 @@ class RemotePage(QWidget):
             self.load_config()
         elif i == 1:
             self.web_tab.load()
+        elif i == 3:
+            self.discord_tab.load()
         elif i == len(TABS) - 1:
             self.load_log()
 
