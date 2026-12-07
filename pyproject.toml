@@ -7,19 +7,15 @@ dependencies = ["psutil", "fastapi", "uvicorn[standard]", "httpx", "websockets",
 
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.7", "segno"]
-dev = ["pytest", "ruff"]
+dev = ["ruff"]
 
 [tool.ruff]
 line-length = 140
-extend-exclude = ["tests/e2e_core.py", "tests/gui_smoke.py", "tests/gui_create_smoke.py", "tests/gui_step3_smoke.py"]
 target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "RUF100"]
 ignore = ["RUF001", "RUF002", "RUF003", "E731"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 include = ["mcsm*"]
@@ -28,5 +24,3 @@ include = ["mcsm*"]
 "mcsm.ui" = ["assets/*", "assets/logos/*"]
 "mcsm" = ["web/*"]
 
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["E501"]

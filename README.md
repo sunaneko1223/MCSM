@@ -18,7 +18,6 @@ Android アプリは [MCSM-Android](https://github.com/sunaneko1223/MCSM-Android
 2. このリポジトリをダウンロードして、**`MCSM.bat` をダブルクリック**
    - 初回は自動でセットアップします(数分)。2回目からはすぐ起動します
    - 更新で部品が増えたときも、起動時に自動で入れます
-3. 起動しないときは `MCSM-debug.bat` でエラーの内容を確認できます
 
 データの置き場所: `%APPDATA%\MCSM\`(設定・ログ)、サーバーは既定で `C:\MCSM\servers`、Java は `C:\MCSM\java`。
 
@@ -28,11 +27,9 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate
 pip install -e .[gui,dev]
 python -m mcsm.app          # コアがなければ裏で起動して接続します
-pytest                      # 自動テスト(本物の Minecraft・Java は不要)
 ruff check .
 ```
 - 構成: コア(FastAPI、127.0.0.1 限定・トークン認証)と画面(PySide6)は別のプロセス
-- Windows の実機でしか確かめられない項目は `docs/windows-manual-check.md`
 
 ## ライセンス
 MIT License(`LICENSE` を参照)。Minecraft は Mojang Studios / Microsoft の商標です。このソフトは公式のものではありません。
