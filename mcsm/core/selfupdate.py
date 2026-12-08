@@ -78,6 +78,10 @@ def check_file(path: Path, size: int, sha256: str) -> None:
             raise UpdateError("ダウンロードしたインストーラーが壊れています(SHA-256 が合いません)。")
 
 
-def installer_command(path: Path) -> list[str]:
-    """静かに入れて、終わったら MCSM を起動し直す(MCSM.iss の [Run] の WizardSilent)。前の MCSM が終わるまで少し待つ。"""
-    return ["cmd", "/c", 'ping -n 4 127.0.0.1 >nul & "' + str(path) + '" /SILENT /SUPPRESSMSGBOXES /NORESTART']
+def installer_command(path: Path, log: Path | None = None) -> list[str]:
+    """静かに入れて、終わったら MCSM を起動し直す(MCSM.iss の [Run] の WizardSilent)。
+    前の MCSM(画面・コア)が終わるのは、インストーラーの方で待つ(MCSM.iss の InitializeSetup)。"""
+    cmd = [str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    if log is not None:
+        cmd.append(f"/LOG={log}")
+    return cmd

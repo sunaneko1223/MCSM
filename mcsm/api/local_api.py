@@ -1048,7 +1048,8 @@ def create_app(
             )
             await asyncio.to_thread(selfupdate.check_file, dest, lt["size"], lt["sha256"])
             service._report(job, "ダウンロードしました", 100)
-            job.result = {"path": str(dest), "command": selfupdate.installer_command(dest)}
+            log = app_data_dir() / "logs" / "update-install.log"
+            job.result = {"path": str(dest), "command": selfupdate.installer_command(dest, log)}
 
         return {"job": service._start_job(job, work())}
 

@@ -31,8 +31,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\LICENSE
-; 動いている MCSM(画面・コア)があれば、終了してもらう
-AppMutex=MCSM-Running
+; 動いている MCSM(画面・コア)は [Code] で確かめる(アプリの中からのアップデートでは、終わるのを待つ)
 CloseApplications=no
 
 [Languages]
@@ -62,6 +61,53 @@ Filename: "{app}\MCSM.exe"; Flags: nowait; Check: WizardSilent
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Code]
+const
+  RunningMutex = 'MCSM-Running';
+
+function RunningMsg(): String;
+begin
+  Result := 'MCSM が動いています。' + #13#10 + #13#10 +
+    'タスクトレイの MCSM を右クリックして「コアごと終了…」で終了してから、「OK」を押してください(サーバーも止まります)。';
+end;
+
+{ MCSM(画面・コア)が終わるのを待つ。静かに動いているとき(アプリの中からのアップデート)は最大60秒待つ }
+function WaitMcsmClosed(Silent: Boolean): Boolean;
+var
+  i: Integer;
+begin
+  i := 0;
+  while CheckForMutexes(RunningMutex) and (i < 120) and Silent do
+  begin
+    Sleep(500);
+    i := i + 1;
+  end;
+  Result := True;
+  while CheckForMutexes(RunningMutex) do
+  begin
+    if Silent then
+    begin
+      Log('MCSM が終わらないので、やめました');
+      Result := False;
+      exit;
+    end;
+    if MsgBox(RunningMsg, mbError, MB_OKCANCEL) = IDCANCEL then
+    begin
+      Result := False;
+      exit;
+    end;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := WaitMcsmClosed(WizardSilent);
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := WaitMcsmClosed(UninstallSilent);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
@@ -79,7 +125,3 @@ begin
         DelTree(Data, True, True, True);
   end;
 end;
-
-[Messages]
-SetupAppRunningError=MCSM が動いています。%n%nタスクトレイの MCSM を右クリックして「コアごと終了…」で終了してから、「OK」を押してください(サーバーも止まります)。
-UninstallAppRunningError=MCSM が動いています。%n%nタスクトレイの MCSM を右クリックして「コアごと終了…」で終了してから、「OK」を押してください(サーバーも止まります)。
