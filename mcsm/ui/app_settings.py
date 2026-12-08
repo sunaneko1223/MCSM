@@ -460,25 +460,166 @@ class AppSettingsPage(QWidget):
 
     # ================= カスタマイズ =================
     def _custom(self) -> SetPanel:
-        def combo(items: list[str]) -> QComboBox:
-            c = QComboBox()
-            c.addItems(items)
-            c.setFixedWidth(200)
-            c.setEnabled(False)
-            return c
+        """テーマ・アクセントカラー・背景画像・フォント・文字の大きさ(PC版だけ)。変えるとすぐ反映する。"""
+        from PySide6.QtGui import QFontDatabase
+        from PySide6.QtWidgets import QSlider
 
-        img = QPushButton("画像を選ぶ…")
-        img.setMinimumWidth(96)
-        img.setEnabled(False)
-        return SetPanel(
+        from . import appearance as ap
+
+        self.look = ap.load()
+
+        self.c_theme = QComboBox()
+        for k, label in ap.THEMES:
+            self.c_theme.addItem(label, k)
+        self.c_theme.setFixedWidth(200)
+        self.c_theme.currentIndexChanged.connect(lambda _i: self._look_set(theme=self.c_theme.currentData()))
+
+        sw = QWidget()
+        sh = QHBoxLayout(sw)
+        sh.setContentsMargins(0, 0, 0, 0)
+        sh.setSpacing(8)
+        self.c_swatches: dict[str, QPushButton] = {}
+        for name, hexv in ap.ACCENTS:
+            b = QPushButton()
+            b.setFixedSize(28, 28)
+            b.setToolTip(name)
+            b.setAccessibleName(name)
+            b.clicked.connect(lambda _c=False, h=hexv: self._look_set(accent=h))
+            self.c_swatches[hexv] = b
+            sh.addWidget(b)
+        self.c_custom = QPushButton("自由な色…")
+        self.c_custom.clicked.connect(self._pick_color)
+        sh.addWidget(self.c_custom)
+
+        imgw = QWidget()
+        ih = QHBoxLayout(imgw)
+        ih.setContentsMargins(0, 0, 0, 0)
+        ih.setSpacing(8)
+        pick = QPushButton("画像を選ぶ…")
+        pick.clicked.connect(self._pick_bg)
+        self.c_bg_off = QPushButton("外す")
+        self.c_bg_off.clicked.connect(lambda: self._look_set(background=""))
+        ih.addWidget(pick)
+        ih.addWidget(self.c_bg_off)
+
+        def slider(lo: int, hi: int, key: str) -> QSlider:
+            sl = QSlider(Qt.Orientation.Horizontal)
+            sl.setRange(lo, hi)
+            sl.setFixedWidth(200)
+            sl.setValue(int(self.look[key]))
+            sl.sliderReleased.connect(lambda: self._look_set(**{key: sl.value()}))
+            sl.valueChanged.connect(lambda v: (not sl.isSliderDown()) and self._look_set(**{key: v}))
+            return sl
+
+        self.c_dim = slider(0, 90, "dim")
+        self.c_blur = slider(0, 20, "blur")
+        self.r_dim = SetRow("暗さ", "文字が読めるように、画像の上に画面の色を重ねる濃さ。", self.c_dim)
+        self.r_blur = SetRow("ぼかし", "画像をぼかして、文字を読みやすくします。", self.c_blur)
+
+        self.c_font = QComboBox()
+        self.c_font.setFixedWidth(200)
+        self.c_font.addItem("既定(Yu Gothic UI)", "")
+        try:
+            fams = QFontDatabase.families(QFontDatabase.WritingSystem.Japanese)
+        except Exception:
+            fams = []
+        for f in fams:
+            if not f.startswith("@"):
+                self.c_font.addItem(f, f)
+        self.c_font.currentIndexChanged.connect(lambda _i: self._look_set(font=self.c_font.currentData()))
+
+        self.c_size = QComboBox()
+        self.c_size.setFixedWidth(200)
+        for k, label, _s in ap.SIZES:
+            self.c_size.addItem(label, k)
+        self.c_size.currentIndexChanged.connect(lambda _i: self._look_set(size=self.c_size.currentData()))
+
+        reset = QPushButton("元に戻す")
+        reset.clicked.connect(lambda: self._look_set(**ap.DEFAULT))
+        self.r_reopen = QPushButton("画面を開き直す")
+        self.r_reopen.clicked.connect(self.ctl.reopen_gui)
+        self.reopen_row = SetRow(
+            "すべてに反映する",
+            "変えた見た目はすぐ反映しますが、一部(グラフ・アイコンなど)は画面を開き直すと変わります。コアとサーバーはそのまま動きます。",
+            self.r_reopen,
+        )
+        self.reopen_row.hide()
+        panel = SetPanel(
             [
-                SetRow("テーマ", "画面の色合いを変えます。", combo(["ダーク", "ライト"]), soon=True),
-                SetRow("アクセントカラー", "ボタンや選択中の色を変えます。", combo(["グリーン"]), soon=True),
-                SetRow("背景画像", "画面の後ろに好きな画像を表示します。", img, soon=True),
-                SetRow("フォント", "画面の文字の種類を変えます。", combo(["Yu Gothic UI"]), soon=True),
-                SetRow("文字の大きさ", "画面の文字の大きさを変えます。", combo(["標準"]), soon=True),
+                SetRow("テーマ", "画面の色合いを変えます。", self.c_theme),
+                SetRow("アクセントカラー", "ボタンや選択中の色を変えます。ライトのときは、文字が読める濃さに自動で調整します。", sw),
+                SetRow("背景画像", "画面全体の後ろに好きな画像を表示します。", imgw),
+                self.r_dim,
+                self.r_blur,
+                SetRow("フォント", "画面の文字の種類を変えます(PC に入っている日本語のフォント)。", self.c_font),
+                SetRow("文字の大きさ", "画面の文字の大きさを変えます。", self.c_size),
+                SetRow("元に戻す", "カスタマイズを最初の状態に戻します。", reset),
+                self.reopen_row,
             ]
         )
+        self._look_show()
+        return panel
+
+    def _look_show(self) -> None:
+        """今の設定を画面の部品に出す(信号は止めて)。"""
+        c = self.look
+        for w, val in ((self.c_theme, c["theme"]), (self.c_font, c["font"]), (self.c_size, c["size"])):
+            w.blockSignals(True)
+            i = w.findData(val)
+            if i < 0 and w is self.c_font and val:
+                w.addItem(val, val)
+                i = w.count() - 1
+            w.setCurrentIndex(max(i, 0))
+            w.blockSignals(False)
+        for w, key in ((self.c_dim, "dim"), (self.c_blur, "blur")):
+            w.blockSignals(True)
+            w.setValue(int(c[key]))
+            w.blockSignals(False)
+        cur = (c["accent"] or "").lower()
+        for hexv, b in self.c_swatches.items():
+            ring = f"border:3px solid {theme.TEXT};" if hexv == cur else "border:3px solid transparent;"
+            b.setStyleSheet(f"QPushButton{{background:{hexv}; border-radius:14px; {ring} padding:0; min-width:0;}}")
+        custom = cur not in self.c_swatches
+        self.c_custom.setStyleSheet(f"border:2px solid {cur};" if custom else "")
+        has_bg = bool(c["background"])
+        self.c_bg_off.setEnabled(has_bg)
+        for r in (self.r_dim, self.r_blur):  # 検索(filter)でも出さないように
+            r.available = has_bg
+            r.setVisible(has_bg)
+
+    def _look_set(self, **change) -> None:
+        from . import appearance as ap
+
+        if all(self.look.get(k) == v for k, v in change.items()):
+            return
+        self.look.update(change)
+        ap.save(self.look)
+        self.ctl.apply_appearance(self.look)
+        self._look_show()
+        if set(change) & {"theme", "accent", "font", "size", "background"}:
+            self.reopen_row.available = True
+            self.reopen_row.show()
+
+    def _pick_color(self) -> None:
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QColorDialog
+
+        c = QColorDialog.getColor(QColor(self.look.get("accent") or theme.DARK_ACCENT), self, "アクセントカラー")
+        if c.isValid():
+            self._look_set(accent=c.name())
+
+    def _pick_bg(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+
+        from . import appearance as ap
+
+        f, _ = QFileDialog.getOpenFileName(self, "背景画像", "", "画像 (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if not f:
+            return
+        try:
+            self._look_set(background=ap.copy_background(f))
+        except OSError as e:
+            QMessageBox.warning(self, "背景画像", f"画像を使えませんでした: {e}")
 
     # ================= アプリについて =================
     def _about(self) -> SetPanel:

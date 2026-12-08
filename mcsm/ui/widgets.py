@@ -84,7 +84,7 @@ class Switch(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         on = self.isChecked()
-        track = QColor(theme.ACCENT if on else "#3a414d")
+        track = QColor(theme.ACCENT if on else theme.BORDER)
         if not self.isEnabled():
             track.setAlpha(110)
         p.setPen(Qt.PenStyle.NoPen)

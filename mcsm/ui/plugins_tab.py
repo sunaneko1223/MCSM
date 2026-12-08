@@ -530,7 +530,7 @@ class PluginsTab(QWidget):
         lv.setContentsMargins(0, 0, 0, 0)
         self.res_list = QListWidget()
         self.res_list.setStyleSheet(
-            "QListWidget{background:#13161c; border:1px solid #262b35; border-radius:8px} QListWidget::item{padding:8px}"
+            f"QListWidget{{background:{theme.INSET}; border:1px solid {theme.LINE}; border-radius:8px}} QListWidget::item{{padding:8px}}"
         )
         self.res_list.currentRowChanged.connect(self._pick)
         lv.addWidget(self.res_list, 1)

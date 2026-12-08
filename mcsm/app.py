@@ -85,7 +85,9 @@ def main() -> int:
     app.setApplicationName("MCSM")
     app.setWindowIcon(theme.app_icon())
     app.setStyle("Fusion")
-    app.setStyleSheet(theme.QSS)
+    from .ui import appearance
+
+    appearance.apply(app, appearance.load())  # カスタマイズ(テーマ・色・フォントなど)
 
     from .ui.splash import Splash
 
@@ -117,11 +119,24 @@ def main() -> int:
 
     splash.step(90, "サーバー一覧を読み込んでいます")
     w = MainWindow(CoreClient(info))
+    _cfg = appearance.load()
+    w.bg.set_image(_cfg.get("background") or "", _cfg.get("dim", 55), _cfg.get("blur", 6))
+
+    def _scheme_changed(*_a) -> None:  # 「Windows に合わせる」: Windows のダーク/ライトが変わったら合わせる
+        c = appearance.load()
+        if c.get("theme") == "system":
+            w.apply_appearance(c)
+
+    try:
+        app.styleHints().colorSchemeChanged.connect(_scheme_changed)
+    except AttributeError:
+        pass
     splash.step(100, "完了")
     if not (tray_start and w.tray and w.tray.isVisible()):  # トレイを使わない設定なら窓を出す
         w.show()
     splash.close()
-    keep = _listen_for_second(w)  # noqa: F841 - 2つ目の起動を受け付ける
+    keep = _listen_for_second(w)  # 2つ目の起動を受け付ける
+    w._gui_server = keep
     _repair_autostart()
     return app.exec()
 

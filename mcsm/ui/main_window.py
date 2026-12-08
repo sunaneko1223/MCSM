@@ -55,6 +55,69 @@ def detect_lan_ip() -> str:
         s.close()
 
 
+class BackgroundWidget(QWidget):
+    """窓の中の後ろ: 背景画像(ぼかし)の上に、画面の色を「暗さ」の濃さで重ねる。画像がないときは何もしない。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pix = None
+        self._dim = 0.55
+        self._src: tuple = ()
+
+    def set_image(self, path: str, dim: int, blur: int) -> None:
+        from PySide6.QtGui import QImage, QPixmap
+
+        self._dim = max(0, min(90, int(dim))) / 100
+        key = (path, int(blur))
+        if not path:
+            self._pix, self._src = None, ()
+        elif key != self._src:
+            img = QImage(path)
+            if img.isNull():
+                self._pix, self._src = None, ()
+            else:
+                if img.width() > 1920:
+                    img = img.scaledToWidth(1920, Qt.TransformationMode.SmoothTransformation)
+                self._pix, self._src = QPixmap.fromImage(_blurred(img, int(blur))), key
+        self.update()
+
+    def paintEvent(self, e) -> None:
+        from PySide6.QtGui import QColor, QPainter
+
+        if self._pix is None:
+            return super().paintEvent(e)
+        p = QPainter(self)
+        r = self.rect()
+        pm = self._pix.scaled(r.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+        p.drawPixmap((r.width() - pm.width()) // 2, (r.height() - pm.height()) // 2, pm)
+        c = QColor(theme.BG)
+        c.setAlphaF(self._dim)
+        p.fillRect(r, c)
+        p.end()
+
+
+def _blurred(img, radius: int):
+    """QGraphicsBlurEffect で1回だけぼかした画像を作る。"""
+    if radius <= 0:
+        return img
+    from PySide6.QtGui import QImage, QPainter, QPixmap
+    from PySide6.QtWidgets import QGraphicsBlurEffect, QGraphicsPixmapItem, QGraphicsScene
+
+    scene = QGraphicsScene()
+    item = QGraphicsPixmapItem(QPixmap.fromImage(img))
+    eff = QGraphicsBlurEffect()
+    eff.setBlurRadius(radius * 2)
+    eff.setBlurHints(QGraphicsBlurEffect.BlurHint.QualityHint)
+    item.setGraphicsEffect(eff)
+    scene.addItem(item)
+    out = QImage(img.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(0)
+    p = QPainter(out)
+    scene.render(p, out.rect(), item.boundingRect())
+    p.end()
+    return out
+
+
 class MainWindow(QMainWindow):
     def __init__(self, client: CoreClient) -> None:
         super().__init__()
@@ -76,7 +139,8 @@ class MainWindow(QMainWindow):
         self.system: dict | None = None  # PC全体のCPU・メモリ(2秒ごと)
         self.prev_log_time: dict[str, float] = {}  # latest.log から読んだ前回ログの時刻
 
-        root = QWidget()
+        root = BackgroundWidget()  # カスタマイズの背景画像を描く
+        self.bg = root
         self.setCentralWidget(root)
         v = QVBoxLayout(root)
         v.setContentsMargins(0, 0, 0, 0)
@@ -312,6 +376,26 @@ class MainWindow(QMainWindow):
             on=done,
             on_err=lambda e: (QMessageBox.warning(self, "Web版", str(e)), self.settings_page.set_web_enabled(not on)),
         )
+
+    # ---- カスタマイズ ----
+    def apply_appearance(self, cfg: dict) -> None:
+        from . import appearance
+
+        appearance.apply(QApplication.instance(), cfg)
+        self.bg.set_image(cfg.get("background") or "", cfg.get("dim", 55), cfg.get("blur", 6))
+
+    def reopen_gui(self) -> None:
+        """画面だけ開き直す(コアとサーバーはそのまま)。カスタマイズを全部の部品に効かせるため。"""
+        import subprocess
+
+        from ..frozen import gui_command
+
+        srv = getattr(self, "_gui_server", None)
+        if srv is not None:
+            srv.close()  # 新しい画面が「もう開いている」と思わないように
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        subprocess.Popen(gui_command(), creationflags=flags, close_fds=True)
+        self.quit_gui()
 
     # ---- MCSM そのもののアップデート ----
     def check_app_update(self, force: bool = False, quiet: bool = True) -> None:

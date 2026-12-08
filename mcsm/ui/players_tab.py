@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.players import IP_RE, valid_name
+from . import theme
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -32,7 +33,7 @@ class _Panel:
     def __init__(self, title: str, hint: str) -> None:
         self.list = QListWidget()
         self.list.setToolTip(hint)
-        self.list.setStyleSheet("QListWidget{background:#13161c; border:1px solid #262b35; border-radius:8px; padding:4px}")
+        self.list.setStyleSheet(f"QListWidget{{background:{theme.INSET}; border:1px solid {theme.LINE}; border-radius:8px; padding:4px}}")
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.frame = self.list
         self.title = title

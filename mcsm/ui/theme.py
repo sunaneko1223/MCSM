@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
@@ -33,7 +34,7 @@ STATE_STYLE = {
 MCSM_COLOR = "#60a5fa"  # MCSM自身のメッセージ(サーバーのログと見分ける)
 LEVEL_COLORS = {"WARN": WARN, "ERROR": DANGER, "FATAL": DANGER, "MCSM": MCSM_COLOR}
 
-QSS = f"""
+_BASE_QSS = f"""
 QWidget {{ background: {BG}; color: {TEXT}; font-family: "Yu Gothic UI", "Meiryo UI", "Noto Sans JP", sans-serif; font-size: 10pt; }}
 QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px 8px; }}
 #TopBar, #TopTools, #Rail, #Sidebar {{ background: {PANEL}; }}
@@ -211,7 +212,121 @@ QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; }}
 QScrollBar::handle:horizontal {{ background: #2f3542; border-radius: 5px; }}
 QMessageBox QPushButton {{ min-width: 80px; }}
+QSlider::groove:horizontal {{ background: {LINE}; height: 4px; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {TEXT}; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; }}
 """
+
+QSS = _BASE_QSS  # 見た目の設定(カスタマイズ)は apply() で作り直す
+
+# ---- カスタマイズ(テーマ・アクセントカラー・背景画像・フォント・文字の大きさ)----
+DARK_ACCENT = "#34d399"
+INSET = "#13161c"  # 一覧などの、カードより一段暗い下地
+# ライトのときの置きかえ(ダークの色 → ライトの色)。コンソールは見やすいのでダークのまま
+_LIGHT = {
+    "#0f1115": "#f4f5f7", "#15181e": "#eceef2", "#1b1f27": "#ffffff", "#262b35": "#e1e4ea", "#3a4150": "#c9ced8",
+    "#e6e8ec": "#1b1e25", "#aab3c2": "#5b6270", "#13161c": "#eef0f3", "#2f3542": "#c3c8d1", "#243040": "#dde5f0",
+    "#23272f": "#e9ecf1", "#232934": "#e3e7ee", "#232833": "#e6e9ef", "#20262f": "#eceff3", "#1a1d23": "#f6f7f9",
+    "#6b7280": "#8b93a1", "#5a6372": "#a7aeba", "#4b5260": "#b6bcc7", "#5b6270": "#a7aeba", "#ffffff": "#111318",
+    "#e5e7eb": "#111318", "#fbbf24": "#b45309", "#f87171": "#dc2626", "#b4bcc8": "#4b5260", "#2a2f3a": "#e6e9ef",
+    "#3a414d": "#c9ced8",
+}  # fmt: skip
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+_PT = re.compile(r"(\d+(?:\.\d+)?)pt")
+_DARK_CONST = {}
+
+
+def _rgb(h: str) -> tuple[int, int, int]:
+    return int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
+
+
+def _lum(h: str) -> float:
+    def ch(c: int) -> float:
+        c = c / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = _rgb(h)
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def _mix(h: str, other: str, t: float) -> str:
+    a, b = _rgb(h), _rgb(other)
+    r, g, b2 = (round(x + (y - x) * t) for x, y in zip(a, b, strict=True))
+    return f"#{r:02x}{g:02x}{b2:02x}"
+
+
+def accent_for(accent: str, light: bool) -> str:
+    """ライトのときは、白の上で文字が読める濃さ(4.5:1)まで暗くする。ダークは暗い下地で読める明るさに。"""
+    a = accent.lower()
+    if light:
+        for _ in range(20):
+            if contrast(a, "#ffffff") >= 4.5:
+                break
+            a = _mix(a, "#000000", 0.08)
+        return a
+    for _ in range(20):
+        if contrast(a, "#0f1115") >= 4.5:
+            break
+        a = _mix(a, "#ffffff", 0.08)
+    return a
+
+
+def apply(mode: str = "dark", accent: str = DARK_ACCENT, font: str = "", scale: float = 1.0, background: bool = False) -> str:
+    """見た目を作り直す。色の定数(BG など)も変えるので、これから作る部品にも効く。QSS を返す。"""
+    global QSS, BG, PANEL, CARD, LINE, BORDER, TEXT, MUTED, ACCENT, WARN, DANGER, INSET, LEVEL_COLORS
+    light = mode == "light"
+    if not _DARK_CONST:
+        _DARK_CONST.update(
+            BG=BG, PANEL=PANEL, CARD=CARD, LINE=LINE, BORDER=BORDER, TEXT=TEXT, MUTED=MUTED, WARN=WARN, DANGER=DANGER, INSET=INSET
+        )
+    acc = accent_for(accent or DARK_ACCENT, light)
+    hover = "#4ee39a" if acc == DARK_ACCENT else _mix(acc, "#ffffff" if not light else "#000000", 0.18)
+    on_acc = "#ffffff" if light else ("#06210f" if contrast(acc, "#06210f") >= 4.5 else "#000000")
+    table = dict(_LIGHT) if light else {}
+    table.update({"#34d399": acc, "#4ee39a": hover, "#06210f": on_acc})
+
+    def sub(m: re.Match) -> str:
+        return table.get(m.group(0).lower(), m.group(0))
+
+    r, g, b = _rgb(acc)
+    q = _HEX.sub(sub, _BASE_QSS).replace("rgba(52,211,153", f"rgba({r},{g},{b}")
+    if font:
+        q = q.replace('font-family: "Yu Gothic UI", "Meiryo UI"', f'font-family: "{font}", "Yu Gothic UI", "Meiryo UI"', 1)
+    if abs(scale - 1.0) > 0.01:
+        q = _PT.sub(lambda m: f"{round(float(m.group(1)) * scale, 1)}pt", q)
+    for k, v in _DARK_CONST.items():
+        globals()[k] = table.get(v.lower(), v)
+    ACCENT = acc
+    LEVEL_COLORS = {"WARN": WARN, "ERROR": DANGER, "FATAL": DANGER, "MCSM": MCSM_COLOR}
+    STATE_STYLE.update(
+        {
+            "STOPPED": (table.get("#b4bcc8", "#b4bcc8"), table.get("#2a2f3a", "#2a2f3a")),
+            "STARTING": (WARN, "rgba(251,191,36,0.14)"),
+            "RUNNING": (ACCENT, f"rgba({r},{g},{b},0.14)"),
+            "STOPPING": (WARN, "rgba(251,191,36,0.14)"),
+            "CRASHED": (DANGER, "rgba(248,113,113,0.14)"),
+            "ORPHAN": (WARN, "rgba(251,191,36,0.14)"),
+        }
+    )
+    if background:  # 画面全体の後ろに画像: 窓の中の下地を透かして、カードなどは少し透ける色に
+        base = BG
+        pr, pg, pb = _rgb(PANEL)
+        cr, cg, cb = _rgb(CARD)
+        q += (
+            f"\nQMainWindow QWidget {{ background: transparent; }}"
+            f"\n#TopBar, #TopTools, #Rail, #Sidebar, QMenuBar {{ background: rgba({pr},{pg},{pb},0.78); }}"
+            f"\nQFrame#Card, QFrame#SetPanel, QFrame#ClientCard {{ background: rgba({cr},{cg},{cb},0.86); }}"
+            f"\nQLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QListWidget, QTreeWidget, QTableWidget {{ background: {CARD}; }}"
+            f"\nQDialog, QMessageBox, QMenu, QToolTip, QComboBox QAbstractItemView {{ background: {base}; }}"
+        )
+    QSS = q
+    return q
+
 
 # アイコン(線で描くSVG。色は呼び出し時に指定)
 SVG = {

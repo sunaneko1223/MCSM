@@ -1316,7 +1316,7 @@ class SettingsTab(QWidget):
         icon_row = QHBoxLayout()
         self.i_icon = QLabel()
         self.i_icon.setFixedSize(64, 64)
-        self.i_icon.setStyleSheet(f"background:#13161c; border:1px solid {theme.LINE}; border-radius:8px")
+        self.i_icon.setStyleSheet(f"background:{theme.INSET}; border:1px solid {theme.LINE}; border-radius:8px")
         self.i_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pick = QPushButton("画像を選ぶ…")
         pick.clicked.connect(self._pick_icon)
