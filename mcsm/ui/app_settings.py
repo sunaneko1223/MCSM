@@ -94,9 +94,10 @@ class SetRow(QWidget):
         t.addStretch(1)
         v.addLayout(t)
         self.desc = _lb(desc, "RowDesc")
-        self.desc.setVisible(bool(desc))
         v.addWidget(self.desc)
         h.addLayout(v, 1)
+        # 窓(この行)に入れてから表示を決める。入れる前に表示すると、親のない「MCSM」の小さな窓として一瞬出てしまう
+        self.desc.setVisible(bool(desc))
         if control is not None:
             h.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
 
