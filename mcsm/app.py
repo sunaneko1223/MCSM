@@ -122,10 +122,17 @@ def main() -> int:
     _cfg = appearance.load()
     w.bg.set_image(_cfg.get("background") or "", _cfg.get("dim", 55), _cfg.get("blur", 6))
 
+    _last_mode = [appearance.mode_of(_cfg)]
+
     def _scheme_changed(*_a) -> None:  # 「Windows に合わせる」: Windows のダーク/ライトが変わったら合わせる
         c = appearance.load()
-        if c.get("theme") == "system":
-            w.apply_appearance(c)
+        if c.get("theme") != "system":
+            return
+        m = appearance.mode_of(c)
+        if m == _last_mode[0]:  # 色を塗り直したことで同じ知らせがまた来ても、何度も塗り直さない
+            return
+        _last_mode[0] = m
+        w.apply_appearance(c)
 
     try:
         app.styleHints().colorSchemeChanged.connect(_scheme_changed)

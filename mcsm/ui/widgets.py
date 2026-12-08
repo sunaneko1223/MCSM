@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections import deque
 
-from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QPainter, QTextCharFormat
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTranslator, Signal
+from PySide6.QtGui import QColor, QKeyEvent, QPainter, QTextCharFormat, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractScrollArea,
@@ -326,24 +326,29 @@ class ConsoleView(QWidget):
         sb.setValue(sb.maximum())
 
 
+_NO_WHEEL_TYPES = (QComboBox, QAbstractSpinBox)
+
+
 class _NoWheel(QObject):
     """選択肢・数字の欄はホイールで値を変えない。ホイールはスクロールに回す(設計書 18-1)。"""
 
     def eventFilter(self, obj, ev) -> bool:
-        if ev.type() == QEvent.Type.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox)):
-            p = obj.parentWidget()
-            while p is not None and not isinstance(p, QAbstractScrollArea):
-                p = p.parentWidget()
-            if p is not None:
-                QApplication.sendEvent(p.verticalScrollBar(), ev)
-            return True  # 値は変えない
-        return False
+        # すべての出来事がここを通るので、いちばん軽い比べ方で先にふるい落とす
+        # ev.type() は呼ぶたびに Python の列挙型を作って遅いので、型で見る
+        if not isinstance(ev, QWheelEvent) or not isinstance(obj, _NO_WHEEL_TYPES):
+            return False
+        p = obj.parentWidget()
+        while p is not None and not isinstance(p, QAbstractScrollArea):
+            p = p.parentWidget()
+        if p is not None:
+            QApplication.sendEvent(p.verticalScrollBar(), ev)
+        return True  # 値は変えない
 
 
 _JP_BUTTONS = {
-    "Yes": "はい",
-    "No": "いいえ",
-    "Ok": "OK",
+    "&Yes": "はい",
+    "&No": "いいえ",
+    "OK": "OK",
     "Cancel": "キャンセル",
     "Save": "保存",
     "Discard": "保存しない",
@@ -354,22 +359,27 @@ _JP_BUTTONS = {
 }
 
 
-class _JpButtons(QObject):
-    """確認の窓(QMessageBox)のボタンを日本語にする(Qt の翻訳ファイルに頼らない)。"""
+class _JpButtons(QTranslator):
+    """確認の窓(QMessageBox)のボタンを日本語にする。
 
-    def eventFilter(self, obj, ev) -> bool:
-        if ev.type() == QEvent.Type.Show and isinstance(obj, QMessageBox):
-            for b in obj.buttons():
-                key = obj.standardButton(b).name
-                if key in _JP_BUTTONS:
-                    b.setText(_JP_BUTTONS[key])
+    以前はアプリ全体の event filter で窓が出るたびに書き換えていたが、それだと
+    すべての出来事(描画・マウスの動き)が Python を通って重くなるので、翻訳の仕組みで渡す。
+    """
+
+    def translate(self, context, source, disambiguation=None, n=-1):  # noqa: ARG002
+        if context == "QPlatformTheme":
+            return _JP_BUTTONS.get(source)
+        return None
+
+    def isEmpty(self) -> bool:
         return False
 
 
 def install_jp_buttons(app) -> None:
-    f = _JpButtons(app)
-    app.installEventFilter(f)
-    app._mcsm_jp_buttons = f  # 消されないように持っておく
+    if getattr(app, "_mcsm_jp_buttons", None) is None:
+        t = _JpButtons(app)
+        app.installTranslator(t)
+        app._mcsm_jp_buttons = t  # 消されないように持っておく
 
 
 def install_no_wheel(app: QApplication) -> None:

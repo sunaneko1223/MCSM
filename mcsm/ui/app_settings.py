@@ -508,7 +508,7 @@ class AppSettingsPage(QWidget):
             sl.setFixedWidth(200)
             sl.setValue(int(self.look[key]))
             sl.sliderReleased.connect(lambda: self._look_set(**{key: sl.value()}))
-            sl.valueChanged.connect(lambda v: (not sl.isSliderDown()) and self._look_set(**{key: v}))
+            sl.valueChanged.connect(lambda v: (not sl.isSliderDown()) and self._look_set(**{key: v}))  # キーで動かしたとき
             return sl
 
         self.c_dim = slider(0, 90, "dim")
@@ -594,7 +594,10 @@ class AppSettingsPage(QWidget):
             return
         self.look.update(change)
         ap.save(self.look)
-        self.ctl.apply_appearance(self.look)
+        if set(change) <= {"dim", "blur"}:  # 背景の暗さ・ぼかしだけ: 見た目全体(重い)は作り直さない
+            self.ctl.bg.set_image(self.look.get("background") or "", self.look["dim"], self.look["blur"])
+        else:
+            self.ctl.apply_appearance(self.look)
         self._look_show()
         if set(change) & {"theme", "accent", "font", "size", "background"}:
             self.reopen_row.available = True

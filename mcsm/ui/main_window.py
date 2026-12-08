@@ -10,6 +10,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from collections import deque
 from pathlib import Path
 
@@ -86,14 +87,38 @@ class BackgroundWidget(QWidget):
 
         if self._pix is None:
             return super().paintEvent(e)
-        p = QPainter(self)
+        # 窓の大きさ・暗さが変わったときだけ作り直して、あとは描き写すだけ(子の部品が描き直すたびに呼ばれるので)
         r = self.rect()
-        pm = self._pix.scaled(r.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-        p.drawPixmap((r.width() - pm.width()) // 2, (r.height() - pm.height()) // 2, pm)
-        c = QColor(theme.BG)
-        c.setAlphaF(self._dim)
-        p.fillRect(r, c)
+        key = (r.width(), r.height(), self._dim, theme.BG, self._src)
+        if getattr(self, "_cache_key", None) != key:
+            from PySide6.QtGui import QPixmap
+
+            pm = self._pix.scaled(r.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            out = QPixmap(r.size())
+            q = QPainter(out)
+            q.drawPixmap((r.width() - pm.width()) // 2, (r.height() - pm.height()) // 2, pm)
+            c = QColor(theme.BG)
+            c.setAlphaF(self._dim)
+            q.fillRect(out.rect(), c)
+            q.end()
+            self._cache, self._cache_key = out, key
+        p = QPainter(self)
+        p.drawPixmap(e.rect(), self._cache, e.rect())
         p.end()
+
+
+def _perf_log(msg: str) -> None:
+    """重さを調べるための記録(logs/perf.log)。失敗しても何もしない。"""
+    try:
+        from ..crashlog import _log_dir
+
+        p = _log_dir() / "perf.log"
+        if p.exists() and p.stat().st_size > 200_000:
+            p.unlink()
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except Exception:
+        pass
 
 
 def _blurred(img, radius: int):
@@ -381,7 +406,20 @@ class MainWindow(QMainWindow):
     def apply_appearance(self, cfg: dict) -> None:
         from . import appearance
 
-        appearance.apply(QApplication.instance(), cfg)
+        app = QApplication.instance()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)  # 全部の部品を塗り直すので少し待つ
+        # 塗り直しの間は部品ごとに何万回も出来事が起きるので、ホイールの見張りを一時的に外す
+        nw = getattr(app, "_mcsm_no_wheel", None)
+        if nw is not None:
+            app.removeEventFilter(nw)
+        t0 = time.perf_counter()
+        try:
+            appearance.apply(app, cfg)
+        finally:
+            if nw is not None:
+                app.installEventFilter(nw)
+            QApplication.restoreOverrideCursor()
+        _perf_log(f"見た目の塗り直し {time.perf_counter() - t0:.2f}秒 (部品 {len(app.allWidgets())} 個)")
         self.bg.set_image(cfg.get("background") or "", cfg.get("dim", 55), cfg.get("blur", 6))
 
     def reopen_gui(self) -> None:

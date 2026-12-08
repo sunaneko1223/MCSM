@@ -80,5 +80,5 @@ def scale_of(cfg: dict) -> float:
 def apply(app, cfg: dict) -> None:
     """アプリ全体の見た目を変える(すぐ反映)。"""
     q = theme.apply(mode_of(cfg), cfg.get("accent") or theme.DARK_ACCENT, cfg.get("font") or "", scale_of(cfg), bool(cfg.get("background")))
-    if app is not None:
+    if app is not None and app.styleSheet() != q:  # 同じなら塗り直さない(全部の部品を作り直すので重い)
         app.setStyleSheet(q)
