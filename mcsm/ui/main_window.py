@@ -414,7 +414,7 @@ class MainWindow(QMainWindow):
             app.removeEventFilter(nw)
         t0 = time.perf_counter()
         try:
-            appearance.apply(app, cfg)
+            appearance.apply(app, cfg, window=self)
         finally:
             if nw is not None:
                 app.installEventFilter(nw)

@@ -77,8 +77,23 @@ def scale_of(cfg: dict) -> float:
     return next((s for k, _l, s in SIZES if k == cfg.get("size")), 1.0)
 
 
-def apply(app, cfg: dict) -> None:
-    """アプリ全体の見た目を変える(すぐ反映)。"""
+def apply(app, cfg: dict, window=None) -> None:
+    """アプリ全体の見た目を変える(すぐ反映)。
+
+    起動のときはアプリ全体(app)に QSS を入れる。動いている間に変えるときは window を渡す:
+    アプリ全体に入れ直すと、すべての部品と内部の仕組みを作り直すので Windows ではとても重い
+    (数秒止まる)。窓とその中の部品だけに入れれば数分の1で済む。親のない窓(トレイのメニューなど)
+    にも同じものを入れる。
+    """
     q = theme.apply(mode_of(cfg), cfg.get("accent") or theme.DARK_ACCENT, cfg.get("font") or "", scale_of(cfg), bool(cfg.get("background")))
-    if app is not None and app.styleSheet() != q:  # 同じなら塗り直さない(全部の部品を作り直すので重い)
-        app.setStyleSheet(q)
+    if window is None:
+        if app is not None and app.styleSheet() != q:  # 同じなら塗り直さない
+            app.setStyleSheet(q)
+        return
+    targets = [window]
+    if app is not None:
+        targets += [w for w in app.topLevelWidgets() if w is not window and w.parentWidget() is None]
+    for w in targets:
+        cur = w.styleSheet() or (app.styleSheet() if app is not None else "")
+        if cur != q:
+            w.setStyleSheet(q)
