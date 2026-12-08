@@ -856,35 +856,50 @@ class ServerService:
             return str(info.get("version") or "")  # Poggit: PocketMine のバージョン(5.x)で絞る
         return "" if not kind.uses_mc_version else str(info.get("version") or "")
 
-    async def list_plugins(self, name: str) -> dict:
+    def _which(self, m: ServerManager, which: str | None):
+        """(which, 検索に使う種類)。which="mods" はハイブリッド(Mohist・Arclight)の Mod 側だけ。"""
+        kind = servertypes.kind_of(m.dir)
+        if which in (None, "", "plugins"):
+            return None, kind
+        if which != "mods" or not kind.hybrid:
+            raise ServiceError("invalid", "このサーバーでは Mod の切り替えは使えません")
+        return "mods", servertypes.mod_kind(kind, read_instance(m.dir).get("loader"))
+
+    async def list_plugins(self, name: str, which: str | None = None) -> dict:
         m = self._get(name)
         info = read_instance(m.dir)
-        items = await _asyncio.to_thread(plugins.list_plugins, m.dir)
+        which, mk = self._which(m, which)
+        items = await _asyncio.to_thread(plugins.list_plugins, m.dir, which)
         kind = servertypes.get(info.get("type"))
         return {
+            "which": which or "plugins",
+            "hybrid": kind.hybrid,
+            "mod_loader": servertypes.mod_kind(kind, info.get("loader")).modrinth_loaders[0] if kind.hybrid else None,
             "plugins": items,
             "vanilla": kind.addon_dir is None,
-            "addon_label": kind.addon_label,
-            "hangar": kind.hangar_platform is not None,
+            "addon_label": mk.addon_label,
+            "hangar": mk.hangar_platform is not None,
             # 検索先: Java版は Modrinth(+Hangar)、PocketMine は Poggit の保管庫、ほかの統合版はなし
             "sources": ["poggit"] if kind.key == "pocketmine" else ([] if kind.edition == "be" else ["modrinth"]),
             "mc_version": info.get("version"),
             "running": m.state is State.RUNNING,
         }
 
-    def toggle_plugin(self, name: str, file: str, enabled: bool) -> str:
+    def toggle_plugin(self, name: str, file: str, enabled: bool, which: str | None = None) -> str:
         m = self._get(name)
+        which, _k = self._which(m, which)
         try:
-            return plugins.set_enabled(m.dir, file, enabled)
+            return plugins.set_enabled(m.dir, file, enabled, which)
         except plugins.PluginError as e:
             raise ServiceError("invalid", str(e)) from e
         except OSError as e:
             raise ServiceError("in_use", f"切り替えられませんでした({e})。サーバーを停止してから試してください") from e
 
-    async def delete_plugin(self, name: str, file: str, permanent: bool) -> dict:
+    async def delete_plugin(self, name: str, file: str, permanent: bool, which: str | None = None) -> dict:
         m = self._get(name)
+        which, _k = self._which(m, which)
         try:
-            p = plugins._file(m.dir, file)
+            p = plugins._file(m.dir, file, which)
             await _asyncio.to_thread(p.unlink if permanent else (lambda: send_to_trash(p)))
         except plugins.PluginError as e:
             raise ServiceError("invalid", str(e)) from e
@@ -955,33 +970,37 @@ class ServerService:
         except (OSError, PropertiesConflict) as e:
             raise ServiceError("io", f"保存できませんでした({e})") from e
 
-    def add_plugin_file(self, name: str, path: str) -> dict:
+    def add_plugin_file(self, name: str, path: str, which: str | None = None) -> dict:
         m = self._get(name)
         self._plugin_server(m)
+        which, _k = self._which(m, which)
         try:
-            return plugins.add_from_file(m.dir, Path(path))
+            return plugins.add_from_file(m.dir, Path(path), which)
         except plugins.PluginError as e:
             raise ServiceError("invalid", str(e)) from e
 
-    async def market_search(self, name: str, source: str, query: str, sort: str, offset: int) -> dict:
+    async def market_search(self, name: str, source: str, query: str, sort: str, offset: int, which: str | None = None) -> dict:
         m = self._get(name)
         ver = self._plugin_server(m)
+        which, kind = self._which(m, which)
+        if which == "mods" and source != "modrinth":
+            raise ServiceError("invalid", "Mod は Modrinth から探します")
         try:
-            kind = servertypes.kind_of(m.dir)
             items = await _asyncio.to_thread(market.search, source, query.strip()[:100], ver, sort, max(0, offset), kind)
         except market.MarketError as e:
             raise ServiceError("market", str(e)) from e
-        installed = await _asyncio.to_thread(plugins.installed_names, m.dir)
+        installed = await _asyncio.to_thread(plugins.installed_names, m.dir, which)
         return {
             "results": [dict(p.to_dict(), installed=p.title.lower() in installed or p.slug.lower() in installed) for p in items],
             "mc_version": ver,
         }
 
-    async def market_releases(self, name: str, source: str, project_id: str) -> dict:
+    async def market_releases(self, name: str, source: str, project_id: str, which: str | None = None) -> dict:
         m = self._get(name)
         ver = self._plugin_server(m)
+        _w, kind = self._which(m, which)
         try:
-            rels = await _asyncio.to_thread(market.releases, source, project_id, ver, servertypes.kind_of(m.dir))
+            rels = await _asyncio.to_thread(market.releases, source, project_id, ver, kind)
             best = market.pick_best(rels)
             titles = {}
             if best and source == "modrinth":
@@ -998,16 +1017,17 @@ class ServerService:
             out.append(d)
         return {"releases": out, "best": out[rels.index(best)] if best else None, "mc_version": ver}
 
-    def install_plugins(self, name: str, targets: list[dict]) -> dict:
+    def install_plugins(self, name: str, targets: list[dict], which: str | None = None) -> dict:
         """targets = [{source, id, version?}]。それぞれ合う版を選んでダウンロードする。"""
         m = self._get(name)
         ver = self._plugin_server(m)
+        which, kind = self._which(m, which)
         if not targets or len(targets) > 20:
             raise ServiceError("invalid", "入れるプラグインを選んでください")
         job = self._new_job(name, "プラグインを準備しています")
 
         async def work():
-            d = plugins.plugins_dir(m.dir)
+            d = plugins.plugins_dir(m.dir, which)
             d.mkdir(parents=True, exist_ok=True)
             done_names = []
             skipped = []
@@ -1015,7 +1035,7 @@ class ServerService:
             for i, t in enumerate(targets):
                 lo, hi = int(100 * i / n), int(100 * (i + 1) / n)
                 self._report(job, f"{t.get('title') or t['id']} のバージョンを選んでいます", lo)
-                rels = await _asyncio.to_thread(market.releases, t["source"], t["id"], ver, servertypes.kind_of(m.dir))
+                rels = await _asyncio.to_thread(market.releases, t["source"], t["id"], ver, kind)
                 if t.get("version"):
                     rel = next((r for r in rels if r.version == t.get("version")), None)
                 else:
@@ -1067,6 +1087,150 @@ class ServerService:
             self._report(job, msg, 100)
 
         return self._start_job(job, work())
+
+    # ---- 統合版公式のアップデート ----
+    BDS_CHECK_TTL = 6 * 3600  # 新しいバージョンを確かめる間隔(秒)
+
+    async def _bds_latest(self, force: bool = False) -> dict:
+        """{"release": "1.21.130.3", "preview": "..."}。6時間は覚えておく。"""
+        import time as _t
+
+        cache = getattr(self, "_bds_cache", None)
+        if cache and not force and _t.time() - cache[0] < self.BDS_CHECK_TTL:
+            return cache[1]
+        try:
+            vs = await _asyncio.to_thread(sources.bds_versions, True)
+        except sources.SourceError as e:
+            raise ServiceError("source", str(e)) from e
+        d = {"release": next((v.id for v in vs if v.stable), ""), "preview": next((v.id for v in vs if not v.stable), "")}
+        self._bds_cache = (_t.time(), d)
+        return d
+
+    def _instance_set(self, m: ServerManager, **kw) -> None:
+        path = m.dir / ".manager" / "instance.json"
+        d = read_instance(m.dir)
+        d.update(kw)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+
+    async def bds_update_info(self, name: str, force: bool = False) -> dict:
+        m = self._bds(name)
+        from ..core import bdsupdate
+
+        info = read_instance(m.dir)
+        cur = str(info.get("version") or "")
+        latest = await self._bds_latest(force)
+        preview = bool(info.get("preview"))
+        if not preview and cur and latest["release"] and bdsupdate.newer(cur, latest["release"]):
+            preview = True  # 正式版より新しい = プレビュー版で作った
+        target = latest["preview"] if preview else latest["release"]
+        return {
+            "current": cur,
+            "latest": target,
+            "preview": preview,
+            "available": bool(cur and target and bdsupdate.newer(target, cur)),
+            "auto": bool(info.get("auto_update")),
+            "running": m.state is State.RUNNING,
+            "online": len(m.online),
+            "updating": any(j["job"].server == name and j["job"].state == "running" for j in self._jobs.values()),
+        }
+
+    def set_bds_auto_update(self, name: str, on: bool) -> None:
+        m = self._bds(name)
+        self._instance_set(m, auto_update=bool(on))
+
+    async def bds_update(self, name: str, force: bool = False, auto: bool = False) -> dict:
+        """バックアップ → ダウンロードして確かめる → 止めて入れ替える → (動いていたら)起動。"""
+        from ..core import bdsupdate
+        from ..core.events import BdsUpdate
+
+        m = self._bds(name)
+        info = await self.bds_update_info(name)
+        if info["updating"]:
+            raise ServiceError("busy", "アップデートしています")
+        if not info["available"]:
+            raise ServiceError("latest", f"もう新しいバージョン({info['current']})です")
+        if m.online and not force:
+            raise ServiceError("players", f"{len(m.online)} 人が遊んでいます。止めてもいいか確かめてください")
+        if m.state in (State.STARTING, State.STOPPING):
+            raise ServiceError("busy", "起動中・停止中はアップデートできません")
+        cur, target = info["current"], info["latest"]
+        job = self._new_job(name, f"{target} にアップデートします")
+        exe = sources.bds_exe()
+
+        async def work():
+            was_running = m.state is State.RUNNING
+            try:
+                self._report(job, "バックアップを作っています", 2)
+                await self._backup(m, job, "pre_update", f"{target} にアップデートする前({cur})", 2, 35)
+                jar = await _asyncio.to_thread(sources.bds_zip, target)
+                zpath = m.dir / ".manager" / "update.zip"
+                urls = [jar.url] + ([jar.extra["alt"]] if (jar.extra or {}).get("alt") else [])
+                for i, url in enumerate(urls):
+                    try:
+                        await _asyncio.to_thread(
+                            download,
+                            url,
+                            zpath,
+                            allow_unverified=True,
+                            progress=self._progress_cb(job, "ダウンロード", 35, 75),
+                            cancel=job.cancel,
+                            retries=2,
+                            user_agent=sources.BROWSER_UA,
+                        )
+                        break
+                    except DownloadError:
+                        if i == len(urls) - 1:
+                            raise
+                self._report(job, "中身を確かめています", 76)
+                await _asyncio.to_thread(bdsupdate.check_zip, zpath, exe)
+                if m.state is State.RUNNING:
+                    self._report(job, "サーバーを止めています", 78)
+                    await m.stop()
+                    if not await m.wait_for_state({State.STOPPED, State.CRASHED}, m.stop_timeout):
+                        raise ServiceError("stop", "サーバーが止まらないので、入れ替えをやめました(バックアップは作ってあります)")
+                self._report(job, "入れ替えています", 82)
+                await _asyncio.to_thread(bdsupdate.apply_zip, zpath, m.dir, exe, job.cancel)
+                zpath.unlink(missing_ok=True)
+                self._instance_set(m, version=target, update_notified=target)
+                if was_running:
+                    self._report(job, "起動しています", 95)
+                    await self.start(name)
+                self._report(job, f"{target} にアップデートしました", 100)
+                self.bus.publish(BdsUpdate(name, cur, target, "done", "自動で入れました" if auto else ""))
+            except Exception as e:
+                (m.dir / ".manager" / "update.zip").unlink(missing_ok=True)
+                msg = getattr(e, "message", None) or str(e)
+                self.bus.publish(BdsUpdate(name, cur, target, "failed", msg))
+                if isinstance(e, bdsupdate.UpdateError):
+                    raise ServiceError("update", msg) from e
+                raise
+
+        return self._start_job(job, work())
+
+    async def bds_watch_once(self) -> None:
+        """新しいバージョンを知らせる(1回だけ)。自動アップデートがオンなら、遊んでいる人がいないときに入れる。"""
+        from ..core.events import BdsUpdate
+
+        for name, m in list(self._managers.items()):
+            if m.kind.key != "bds" or not m.dir.is_dir():
+                continue
+            try:
+                info = await self.bds_update_info(name)
+            except ServiceError:
+                continue
+            if not info["available"]:
+                continue
+            if read_instance(m.dir).get("update_notified") != info["latest"]:
+                self._instance_set(m, update_notified=info["latest"])
+                self.bus.publish(BdsUpdate(name, info["current"], info["latest"], "available"))
+            if info["auto"] and not info["updating"] and not m.online and m.state in (State.RUNNING, State.STOPPED, State.CRASHED):
+                try:
+                    await self.bds_update(name, auto=True)
+                except ServiceError:
+                    pass
 
     # ---- 作成(ステップ②) ----
     def _cleanup_leftover_staging(self) -> None:
@@ -1431,6 +1595,41 @@ class ServerService:
             raise ServiceError("firewall", str(e)) from e
         await self._fw_status(m, self._port_list(m), fresh=True)
         return await self.ports_info(name)
+
+    # ---- Tailscale でマイクラに入る ----
+    async def tailscale_info(self, name: str) -> dict:
+        from ..core import tailscale as ts
+
+        m = self._get(name)
+        lst = self._port_list(m)
+        st = await _asyncio.to_thread(ts.status)
+        fw = await _asyncio.to_thread(firewall.status, f"{m.name} Tailscale", self._program(m), lst)
+        port = lst[0]["port"] if lst else read_port(m.dir)
+        return {
+            **st,
+            "allowed": fw.get("state") == "mine",
+            "fw_state": fw.get("state"),
+            "fw_supported": fw.get("supported"),
+            "ports": fw.get("ports", ""),
+            "address": f"{st['name']}:{port}" if st.get("name") else "",
+            "address_ip": f"{st['ipv4']}:{port}" if st.get("ipv4") else "",
+            "download": ts.DOWNLOAD,
+            "admin": ts.ADMIN_MACHINES,
+        }
+
+    async def tailscale_allow(self, name: str, on: bool) -> dict:
+        """このサーバーのポートを、Tailscale(100.64.0.0/10 など)からだけ許可する / 外す。"""
+        from ..core import tailscale as ts
+
+        m = self._get(name)
+        try:
+            if on:
+                await _asyncio.to_thread(firewall.allow, f"{m.name} Tailscale", self._program(m), self._port_list(m), [], ts.REMOTE)
+            else:
+                await _asyncio.to_thread(firewall.remove, f"{m.name} Tailscale")
+        except firewall.FirewallError as e:
+            raise ServiceError("firewall", str(e)) from e
+        return await self.tailscale_info(name)
 
     # ---- Java のダウンロード ----
     def java_config(self) -> dict:

@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from .main_window import MainWindow
 
 
+LOADER_LABELS = {"forge": "Forge", "neoforge": "NeoForge", "fabric": "Fabric"}
 SOURCE_LABELS = {"modrinth": "Modrinth", "hangar": "Hangar", "poggit": "Poggit(保管庫)"}
 
 
@@ -57,8 +58,25 @@ class PluginsTab(QWidget):
         v.setContentsMargins(0, 12, 0, 0)
         v.setSpacing(10)
         self.items_all: list[dict] = []
-        # 上: Plugin/Modを追加(設計書 19-2)
+        self.which = "plugins"  # ハイブリッド(Mohist・Arclight)は プラグイン / Mod を切り替える
+        # 上: [プラグイン][Mod](ハイブリッドだけ)と Plugin/Modを追加(設計書 19-2)
         top = QHBoxLayout()
+        from .settings_tab import _seg_button
+
+        self.hy_seg = QWidget()
+        hs = QHBoxLayout(self.hy_seg)
+        hs.setContentsMargins(0, 0, 0, 0)
+        hs.setSpacing(6)
+        self.hy_btns: dict[str, QPushButton] = {}
+        for key, text in (("plugins", "プラグイン(plugins)"), ("mods", "Mod(mods)")):
+            b = _seg_button(text)
+            b.setCheckable(True)
+            b.setChecked(key == "plugins")
+            b.clicked.connect(lambda _c=False, k=key: self.set_which(k))
+            hs.addWidget(b)
+            self.hy_btns[key] = b
+        self.hy_seg.hide()
+        top.addWidget(self.hy_seg)
         self.add_btn = QToolButton()
         self.add_btn.setText("+ Plugin/Modを追加")
         self.add_btn.setObjectName("AddBtn")
@@ -214,22 +232,48 @@ class PluginsTab(QWidget):
 
     def show_server(self, name: str | None) -> None:
         if name != self.name:
+            if self.which != "plugins":  # 別のサーバー: プラグイン側から
+                self.which = "plugins"
+                for k, b in self.hy_btns.items():
+                    b.setChecked(k == "plugins")
+                self.set_kind("plugin")
             self.results, self.current = [], None
             self.res_list.clear() if hasattr(self, "res_list") else None
         self.name = name
         if name:
             self.reload()
 
+    def _w(self, sep: str = "?") -> str:
+        """ハイブリッドの Mod 側のときだけ付ける。"""
+        return f"{sep}which=mods" if self.which == "mods" else ""
+
+    def _wb(self, body: dict) -> dict:
+        return {**body, "which": "mods"} if self.which == "mods" else body
+
+    def set_which(self, which: str) -> None:
+        for k, b in self.hy_btns.items():
+            b.setChecked(k == which)
+        if which == self.which:
+            return
+        self.which = which
+        self.set_kind("mod" if which == "mods" else "plugin")
+        self.results, self.current = [], None
+        self.res_list.clear()
+        self.reload()
+
     def reload(self) -> None:
         name = self.name
         if name:
-            self.ctl.call("GET", f"/servers/{name}/plugins", on=lambda d: self._fill(name, d), on_err=self._err)
+            self.ctl.call("GET", f"/servers/{name}/plugins{self._w()}", on=lambda d: self._fill(name, d), on_err=self._err)
 
     def _fill(self, name: str, d: dict) -> None:
         if name != self.name:
             return
         self.items_all = d["plugins"]
         vanilla = d.get("vanilla")
+        self.hy_seg.setVisible(bool(d.get("hybrid")))
+        if not d.get("hybrid") and self.which != "plugins":
+            self.which = "plugins"
         self.notice.setVisible(bool(vanilla) or not d.get("mc_version"))
         if vanilla:
             self.notice.setText("Vanilla はプラグインを使えません(Paper なら使えます)。")
@@ -249,7 +293,13 @@ class PluginsTab(QWidget):
             self.results, self.current = [], None
             self.res_list.clear()
         self.market_act.setVisible(bool(srcs))
-        self.market_act.setText("探して入れる(Poggit の保管庫)…" if srcs == ["poggit"] else "探して入れる(Modrinth・Hangar)…")
+        self.market_act.setText(
+            "探して入れる(Poggit の保管庫)…"
+            if srcs == ["poggit"]
+            else f"探して入れる(Modrinth・{LOADER_LABELS.get(d.get('mod_loader'), '')})…"
+            if self.which == "mods"
+            else "探して入れる(Modrinth・Hangar)…"
+        )
         poggit = srcs == ["poggit"]
         self.poggit_note.setVisible(poggit)
         self.sort.setItemText(1, "名前順" if poggit else "新しい順")
@@ -340,6 +390,8 @@ class PluginsTab(QWidget):
         return "plugin"
 
     def set_kind(self, kind: str | None) -> None:
+        if kind != "mod" and self.which == "mods":
+            kind = "mod"
         self.word = "Mod" if kind == "mod" else "プラグイン"
         self.folder_name = "mods" if kind == "mod" else "plugins"
         self.add_btn.setText(f"+ {self.word}を追加")
@@ -359,7 +411,7 @@ class PluginsTab(QWidget):
         self.ctl.call(
             "POST",
             f"/servers/{self.name}/plugins/toggle",
-            {"file": file, "enabled": on},
+            self._wb({"file": file, "enabled": on}),
             on=lambda _d: (self.ctl.toast(("有効" if on else "無効") + "にしました" + self._restart_note()), self.reload()),
             on_err=lambda e: (self._err(e), self.reload()),
         )
@@ -371,7 +423,7 @@ class PluginsTab(QWidget):
         self.ctl.call(
             "POST",
             f"/servers/{self.name}/plugins/toggle",
-            {"file": p["file"], "enabled": not p["enabled"]},
+            self._wb({"file": p["file"], "enabled": not p["enabled"]}),
             on=lambda _d: (self.ctl.toast(("有効" if not p["enabled"] else "無効") + "にしました" + self._restart_note()), self.reload()),
             on_err=self._err,
         )
@@ -398,16 +450,25 @@ class PluginsTab(QWidget):
                     == QMessageBox.StandardButton.Yes
                 ):
                     self.ctl.call(
-                        "POST", f"/servers/{self.name}/plugins/delete", {"file": p["file"], "permanent": True}, on=lambda _d: self.reload()
+                        "POST",
+                        f"/servers/{self.name}/plugins/delete",
+                        self._wb({"file": p["file"], "permanent": True}),
+                        on=lambda _d: self.reload(),
                     )
                 return
             self._err(e)
 
-        self.ctl.call("POST", f"/servers/{self.name}/plugins/delete", {"file": p["file"]}, on=lambda _d: self.reload(), on_err=err)
+        self.ctl.call(
+            "POST", f"/servers/{self.name}/plugins/delete", self._wb({"file": p["file"]}), on=lambda _d: self.reload(), on_err=err
+        )
 
     def _add_file(self) -> None:
-        ext = ((self.ctl.servers.get(self.name or "", {}) or {}).get("kind") or {}).get("addon_ext") or ".jar"
-        f, _ = QFileDialog.getOpenFileName(self, f"プラグインの{ext[1:]}", "", f"{ext[1:]} (*{ext})")
+        ext = (
+            ".jar"
+            if self.which == "mods"
+            else ((self.ctl.servers.get(self.name or "", {}) or {}).get("kind") or {}).get("addon_ext") or ".jar"
+        )
+        f, _ = QFileDialog.getOpenFileName(self, f"{self.word}の{ext[1:]}", "", f"{ext[1:]} (*{ext})")
         if not f:
             return
 
@@ -417,7 +478,7 @@ class PluginsTab(QWidget):
             self.ctl.toast("追加しました" + self._restart_note())
             self.reload()
 
-        self.ctl.call("POST", f"/servers/{self.name}/plugins/add", {"path": f}, on=ok, on_err=self._err)
+        self.ctl.call("POST", f"/servers/{self.name}/plugins/add", self._wb({"path": f}), on=ok, on_err=self._err)
 
     def _open_folder(self) -> None:
         s = self.ctl.servers.get(self.name or "")
@@ -545,7 +606,7 @@ class PluginsTab(QWidget):
 
         self.ctl.call(
             "GET",
-            f"/servers/{name}/market/search?source={src}&q={QUrl.toPercentEncoding(q).data().decode()}&sort={sort}&offset={self.offset}",
+            f"/servers/{name}/market/search?source={src}&q={QUrl.toPercentEncoding(q).data().decode()}&sort={sort}&offset={self.offset}{self._w('&')}",
             on=got,
             on_err=err,
         )
@@ -582,7 +643,9 @@ class PluginsTab(QWidget):
                 self.d_ver.setCurrentIndex([r["version"] for r in d["releases"]].index(best["version"]))
             self._ver_changed()
 
-        self.ctl.call("GET", f"/servers/{name}/market/releases?source={p['source']}&project_id={p['id']}", on=got, on_err=self._err)
+        self.ctl.call(
+            "GET", f"/servers/{name}/market/releases?source={p['source']}&project_id={p['id']}{self._w('&')}", on=got, on_err=self._err
+        )
 
     def _clear_deps(self) -> None:
         while self.d_deps_box.count():
@@ -637,7 +700,7 @@ class PluginsTab(QWidget):
             self.ctl.call(
                 "POST",
                 f"/servers/{name}/market/install",
-                {"targets": targets},
+                self._wb({"targets": targets}),
                 on=lambda d: run_job(self.ctl, "プラグインの導入", d["job"], lambda _j: self.reload(), retry=go),
                 on_err=self._err,
             )

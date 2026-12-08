@@ -762,6 +762,12 @@ class SettingsTab(QWidget):
         cl.addLayout(self.pf_list)
         lay.addWidget(c)
 
+        # Tailscale(ポートを開けられないとき)
+        from .tailscale_ui import TailscaleServerCard
+
+        self.ts_card = TailscaleServerCard(self.ctl)
+        lay.addWidget(self.ts_card)
+
         # 手動で開放するとき
         c, cl = card()
         cl.addWidget(label("手動開放", "H2"))
@@ -788,6 +794,7 @@ class SettingsTab(QWidget):
                 self._show_ports(d)
 
         self.ctl.call("GET", f"/servers/{name}/ports" + ("?fresh=true" if fresh else ""), on=got, on_err=lambda _e: None)
+        self.ts_card.show_server(name)
 
     def _show_ports(self, d: dict) -> None:
         self._ports = d
@@ -1485,6 +1492,12 @@ class SettingsTab(QWidget):
         self.l_auto = QCheckBox("落ちたら自動で再起動する(10分に3回まで)")
         self.l_auto.toggled.connect(self._launch_changed)
         form.addRow("自動再起動", self.l_auto)
+        self.l_autoupd = QCheckBox("新しいバージョンが出たら、だれも遊んでいないときに自動で入れる(6時間ごとに確かめます)")
+        self.l_autoupd.toggled.connect(self._set_auto_update)
+        self.l_autoupd_label = label("自動アップデート", None)
+        form.addRow(self.l_autoupd_label, self.l_autoupd)
+        self.l_autoupd.hide()
+        self.l_autoupd_label.hide()
         cl.addLayout(form)
         lay.addWidget(c)
         lay.addStretch(1)
@@ -1505,6 +1518,31 @@ class SettingsTab(QWidget):
             return
         if self._launch_dirty():
             self._launch_timer.start()
+
+    def _fill_autoupd(self, name: str, bds: bool) -> None:
+        """統合版公式だけ: 自動アップデート。"""
+        self.l_autoupd.setVisible(bds)
+        self.l_autoupd_label.setVisible(bds)
+        if not bds:
+            return
+
+        def got(d: dict) -> None:
+            if name == self.name:
+                self.l_autoupd.blockSignals(True)
+                self.l_autoupd.setChecked(bool(d.get("auto")))
+                self.l_autoupd.blockSignals(False)
+
+        self.ctl.call("GET", f"/servers/{name}/bds-update", on=got, on_err=lambda _e: None)
+
+    def _set_auto_update(self, on: bool) -> None:
+        if not self.name:
+            return
+        self.ctl.call(
+            "PUT",
+            f"/servers/{self.name}/bds-update/auto",
+            {"auto": on},
+            on=lambda _d: self.ctl.toast("自動アップデートを" + ("オンにしました" if on else "オフにしました")),
+        )
 
     def _fill_launch(self) -> None:
         self._filling = True
@@ -1726,6 +1764,7 @@ class SettingsTab(QWidget):
             if not force and self.data and self._changes():
                 return
             self.data = d
+            self._fill_autoupd(name, (d.get("kind") or {}).get("key") == "bds")
             self._fill_game()
             self.i_name.setText(d["name"])
             self.i_name.setEnabled(not d["running"])

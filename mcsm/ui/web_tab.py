@@ -226,6 +226,11 @@ class WebTab(QScrollArea):
         v.addSpacing(6)
         v.addWidget(self.external)
         v.addSpacing(6)
+        from .tailscale_ui import TailscaleSection
+
+        self.tailscale = TailscaleSection(ctl)
+        v.addWidget(self.tailscale)
+        v.addSpacing(6)
         # アカウント
         hd = QHBoxLayout()
         hd.addWidget(_lb("アカウント", "H2"))
@@ -251,6 +256,7 @@ class WebTab(QScrollArea):
         self.ctl.call("GET", "/web/firewall", on=self._got_fw, on_err=lambda _e: None)
         self.external.load()
         self.external.load_fw()
+        self.tailscale.load()
 
     # ---- ファイアウォール(スマホからつながらない原因のいちばん多いもの)----
     def _got_fw(self, st: dict) -> None:

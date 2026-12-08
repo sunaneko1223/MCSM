@@ -99,6 +99,17 @@ class WebPending:
     pending: dict
 
 
+@dataclass(frozen=True)
+class BdsUpdate:
+    """統合版公式の新しいバージョン。state: available(出た)/ done(入れた)/ failed(入れられなかった)。"""
+
+    server: str
+    current: str
+    latest: str
+    state: str
+    message: str = ""
+
+
 class EventBus:
     def __init__(self) -> None:
         self._subs: list[Subscriber] = []

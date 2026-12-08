@@ -20,6 +20,7 @@ class Kind:
     modrinth_loaders: tuple[str, ...] = ()
     modrinth_type: str = "plugin"  # Modrinth の project_type(plugin / mod)
     hangar_platform: str | None = None  # Hangar の platform(PAPER / VELOCITY / WATERFALL)
+    hybrid: bool = False  # プラグインと Mod の両方(Mohist・Arclight)。タブの中で プラグイン / Mod を切り替える
     stop_command: str = "stop"
     stop_commands: tuple[str, ...] = ("stop",)  # コンソールで打たれたら「停止」とみなすもの
     nogui: bool = True  # 起動コマンドの最後に nogui を付けるか
@@ -58,9 +59,9 @@ KINDS: dict[str, Kind] = {
         Kind("forge", "Forge", addon_dir="mods", addon_label="Mod", modrinth_loaders=("forge",), modrinth_type="mod"),
         Kind("neoforge", "NeoForge", addon_dir="mods", addon_label="Mod", modrinth_loaders=("neoforge",), modrinth_type="mod"),
         Kind("quilt", "Quilt", addon_dir="mods", addon_label="Mod", modrinth_loaders=("quilt", "fabric"), modrinth_type="mod"),
-        # Mod とプラグインの両方(ハイブリッド)。タブはプラグイン(Bukkit)を扱い、Mod は mods フォルダに入れる
-        Kind("mohist", "Mohist", modrinth_loaders=("spigot", "bukkit", "paper")),
-        Kind("arclight", "Arclight", modrinth_loaders=("spigot", "bukkit", "paper")),
+        # Mod とプラグインの両方(ハイブリッド)。タブの中で プラグイン(plugins)/ Mod(mods)を切り替える
+        Kind("mohist", "Mohist", modrinth_loaders=("spigot", "bukkit", "paper"), hybrid=True),
+        Kind("arclight", "Arclight", modrinth_loaders=("spigot", "bukkit", "paper"), hybrid=True),
         Kind(
             "velocity",
             "Velocity",
@@ -202,3 +203,11 @@ def program_path(server_dir: Path, kind: Kind, java_path: str, jar_name: str) ->
     if kind.runtime == "native":
         return str(Path(server_dir) / jar_name)
     return java_path
+
+
+def mod_kind(kind: Kind, loader: str | None) -> Kind:
+    """ハイブリッドの Mod 側(mods フォルダ・Modrinth の Mod)。Arclight は作るときに選んだローダー、Mohist は Forge。"""
+    from dataclasses import replace
+
+    ld = loader if kind.key == "arclight" and loader in ("forge", "neoforge", "fabric") else "forge"
+    return replace(kind, addon_dir="mods", addon_label="Mod", modrinth_loaders=(ld,), modrinth_type="mod", hangar_platform=None)

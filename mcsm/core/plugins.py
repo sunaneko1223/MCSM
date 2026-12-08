@@ -16,10 +16,12 @@ class PluginError(Exception):
     pass
 
 
-def plugins_dir(server_dir: Path) -> Path:
-    """プラグイン/Modの置き場所。Fabric などは mods、それ以外は plugins。"""
+def plugins_dir(server_dir: Path, which: str | None = None) -> Path:
+    """プラグイン/Modの置き場所。Fabric などは mods、それ以外は plugins。ハイブリッドの Mod 側は which="mods"。"""
     from .servertypes import kind_of
 
+    if which == "mods":
+        return Path(server_dir) / "mods"
     return Path(server_dir) / (kind_of(Path(server_dir)).addon_dir or "plugins")
 
 
@@ -34,9 +36,12 @@ def _phar_info(p: Path) -> dict:
     return {"name": name, "version": ver, "description": None, "authors": [], "readable": True}
 
 
-def addon_ext(server_dir: Path) -> str:
+def addon_ext(server_dir: Path, which: str | None = None) -> str:
     """プラグインのファイルの拡張子(ふつうは .jar、PocketMine は .phar)。"""
     from .servertypes import kind_of
+
+    if which == "mods":
+        return ".jar"
 
     return kind_of(Path(server_dir)).addon_ext
 
@@ -150,11 +155,11 @@ def read_info(jar: Path) -> dict:
     return info
 
 
-def list_plugins(server_dir: Path) -> list[dict]:
-    d = plugins_dir(server_dir)
+def list_plugins(server_dir: Path, which: str | None = None) -> list[dict]:
+    d = plugins_dir(server_dir, which)
     if not d.is_dir():
         return []
-    ext = addon_ext(server_dir)
+    ext = addon_ext(server_dir, which)
     out = []
     for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
         if not p.is_file():
@@ -170,18 +175,18 @@ def list_plugins(server_dir: Path) -> list[dict]:
     return out
 
 
-def _file(server_dir: Path, file: str) -> Path:
+def _file(server_dir: Path, file: str, which: str | None = None) -> Path:
     if not _SAFE_FILE.match(file or "") or file in (".", ".."):
         raise PluginError("ファイル名が正しくありません")
-    p = plugins_dir(server_dir) / file
+    p = plugins_dir(server_dir, which) / file
     if not p.is_file():
         raise PluginError("そのプラグインは見つかりません")
     return p
 
 
-def set_enabled(server_dir: Path, file: str, enabled: bool) -> str:
-    p = _file(server_dir, file)
-    ext = addon_ext(server_dir)
+def set_enabled(server_dir: Path, file: str, enabled: bool, which: str | None = None) -> str:
+    p = _file(server_dir, file, which)
+    ext = addon_ext(server_dir, which)
     if enabled and p.name.lower().endswith(ext + ".disabled"):
         new = p.with_name(p.name[: -len(".disabled")])
     elif not enabled and p.name.lower().endswith(ext):
@@ -194,13 +199,13 @@ def set_enabled(server_dir: Path, file: str, enabled: bool) -> str:
     return new.name
 
 
-def installed_names(server_dir: Path) -> set[str]:
-    return {(i["name"] or "").lower() for i in list_plugins(server_dir) if i["name"]}
+def installed_names(server_dir: Path, which: str | None = None) -> set[str]:
+    return {(i["name"] or "").lower() for i in list_plugins(server_dir, which) if i["name"]}
 
 
-def add_from_file(server_dir: Path, src: Path) -> dict:
+def add_from_file(server_dir: Path, src: Path, which: str | None = None) -> dict:
     src = Path(src)
-    ext = addon_ext(server_dir)
+    ext = addon_ext(server_dir, which)
     if src.suffix.lower() != ext or not src.is_file():
         raise PluginError(f"{ext[1:]}ファイルを選んでください")
     if ext == ".phar":
@@ -212,9 +217,9 @@ def add_from_file(server_dir: Path, src: Path) -> dict:
         except zipfile.BadZipFile as e:
             raise PluginError("jarファイルが壊れています") from e
         info = read_info(src)
-    if info["name"] and info["name"].lower() in installed_names(server_dir):
+    if info["name"] and info["name"].lower() in installed_names(server_dir, which):
         raise PluginError(f"「{info['name']}」はすでに入っています。古い方を削除してから追加してください")
-    d = plugins_dir(server_dir)
+    d = plugins_dir(server_dir, which)
     d.mkdir(parents=True, exist_ok=True)
     dest = d / src.name
     if dest.exists() or (d / (src.name + ".disabled")).exists():

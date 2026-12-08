@@ -21,7 +21,7 @@ from .ziputil import ZipError, extract, make_zip, safe_members
 META_NAME = "mcsm-backup.json"
 EXCLUDE_TOP = {"server.jar", "libraries", "versions", "cache", "logs", "crash-reports", "bundler"}
 EXCLUDE_ANY_SUFFIX = (".tmp", ".part")
-KINDS = {"manual": "手動", "auto": "自動", "pre_restore": "復元前", "pre_reset": "作り直し前"}
+KINDS = {"manual": "手動", "auto": "自動", "pre_restore": "復元前", "pre_reset": "作り直し前", "pre_update": "アップデート前"}
 
 
 class BackupError(Exception):

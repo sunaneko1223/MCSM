@@ -40,6 +40,7 @@ RULES: list[tuple[str, str, str]] = [
     ("GET", S + r"/(console|players|metrics|worlds|backups|backup-settings|schedules|plugins|packs|ports|settings|icon)", VIEW),
     ("GET", S + r"/market/(search|releases)", VIEW),
     ("GET", r"/jobs", VIEW),
+    ("GET", S + r"/bds-update", VIEW),
     # ---- 動かす(オペレーター)----
     ("POST", S + r"/(start|stop|restart|command)", OPERATE),
     ("POST", S + r"/players", OPERATE),
@@ -50,6 +51,8 @@ RULES: list[tuple[str, str, str]] = [
     ("POST", S + r"/backups/restore", ADMIN),
     ("POST", S + r"/backups/[^/]+/(delete|note)", ADMIN),
     ("POST", S + r"/backup-settings", ADMIN),
+    ("POST", S + r"/bds-update", ADMIN),
+    ("PUT", S + r"/bds-update/auto", ADMIN),
     ("POST", S + r"/schedules", ADMIN),
     ("PUT", S + r"/schedules/[^/]+", ADMIN),
     ("DELETE", S + r"/schedules/[^/]+", ADMIN),
@@ -93,19 +96,25 @@ def rule_for(method: str, path: str) -> tuple[str, str | None]:
     return DENY, None
 
 
+from ..core.tailscale import in_tailnet  # noqa: E402
+
+
 def client_ip(req_or_ws) -> str:
     host = req_or_ws.client.host if req_or_ws.client else ""
     # 次の段階(Cloudflare Tunnel)用: PC の中から来たときだけ、本当の相手のアドレスを信じる
     cf = req_or_ws.headers.get("cf-connecting-ip")
     if cf and host in ("127.0.0.1", "::1"):
         return cf
+    xff = req_or_ws.headers.get("x-forwarded-for")  # Tailscale Funnel(127.0.0.1 の専用の入口に渡される)
+    if xff and host in ("127.0.0.1", "::1"):
+        return xff.split(",")[0].strip()
     return host
 
 
 def is_lan(ip: str) -> bool:
     try:
         a = ipaddress.ip_address(ip)
-        return a.is_private or a.is_loopback or a.is_link_local
+        return a.is_private or a.is_loopback or a.is_link_local or in_tailnet(ip)  # Tailscale の中も家の中と同じ
     except ValueError:
         return False
 
@@ -222,7 +231,13 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             with contextlib.suppress(Exception):
                 addrs += list(local_app.state.web_ext.urls())
             with contextlib.suppress(Exception):
+                u = local_app.state.web_ts.urls()
+                addrs += [x for x in (u["funnel"],) if x]
+            with contextlib.suppress(Exception):
                 addrs += list(local_app.state.web.info()["addresses"])
+            with contextlib.suppress(Exception):
+                u = local_app.state.web_ts.urls()
+                addrs += [x for x in (u["tailnet"],) if x]
             st["addresses"] = addrs
         return st
 
@@ -307,7 +322,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
 
     # ---------- ファイルを送る(プラグイン・アドオン)----------
     @app.post("/web/api/upload/{server}/{kind}")
-    async def upload(server: str, kind: str, request: Request, filename: str = ""):
+    async def upload(server: str, kind: str, request: Request, filename: str = "", which: str = ""):
         u = user(request)
         if u is None:
             return err("login", "ログインしてください", 401)
@@ -334,7 +349,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                     f.write(chunk)
             r = await inner.post(
                 f"/api/v1/servers/{server}/{'plugins' if kind == 'plugin' else 'packs'}/add",
-                json={"path": str(dest)},
+                json={"path": str(dest), **({"which": "mods"} if which == "mods" and kind == "plugin" else {})},
                 headers=H,
             )
             return Response(r.content, status_code=r.status_code, media_type="application/json")

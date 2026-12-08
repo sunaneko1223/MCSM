@@ -410,6 +410,34 @@ class ServerDetailPage(QWidget):
         self.notice.setWordWrap(True)
         self.notice.hide()
         lay.addWidget(self.notice)
+        # 統合版公式: 新しいバージョンのお知らせ
+        self.upd_box = QFrame()
+        self.upd_box.setObjectName("ClientCard")
+        uh = QHBoxLayout(self.upd_box)
+        uh.setContentsMargins(16, 10, 16, 10)
+        uv = QVBoxLayout()
+        uv.setSpacing(2)
+        self.upd_title = label("", "RowTitle")
+        self.upd_desc = label(
+            "統合版は、クライアントとサーバーのバージョンが違うと入れません。"
+            "スマホ・Switch などが自動で更新されたら、サーバーも合わせてください。",
+            "Muted",
+        )
+        self.upd_desc.setWordWrap(True)
+        uv.addWidget(self.upd_title)
+        uv.addWidget(self.upd_desc)
+        uh.addLayout(uv, 1)
+        later = QPushButton("あとで")
+        later.clicked.connect(self._upd_later)
+        uh.addWidget(later)
+        self.upd_btn = QPushButton("アップデートする")
+        self.upd_btn.setObjectName("Primary")
+        self.upd_btn.clicked.connect(self._upd_run)
+        uh.addWidget(self.upd_btn)
+        self.upd_box.hide()
+        self._upd: dict = {}
+        self._upd_skip: set[tuple[str, str]] = set()
+        lay.addWidget(self.upd_box)
 
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs, 1)
@@ -664,6 +692,59 @@ class ServerDetailPage(QWidget):
             )
 
     # ---- 表示 ----
+    # ---- 統合版公式のアップデート ----
+    def load_update(self, force: bool = False) -> None:
+        name = self.name
+        s = self.ctl.servers.get(name or "") or {}
+        if (s.get("kind") or {}).get("key") != "bds":
+            self.upd_box.hide()
+            return
+
+        def got(d: dict) -> None:
+            if name != self.name:
+                return
+            self._upd = d
+            show = bool(d.get("available")) and (name, d.get("latest")) not in self._upd_skip
+            self.upd_box.setVisible(show)
+            self.upd_title.setText(f"新しいバージョンがあります: {d.get('latest')}(今は {d.get('current')})")
+            self.upd_btn.setEnabled(not d.get("updating"))
+            self.upd_btn.setText("アップデートしています…" if d.get("updating") else "アップデートする")
+
+        self.ctl.call(
+            "GET", f"/servers/{name}/bds-update" + ("?force=true" if force else ""), on=got, on_err=lambda _e: self.upd_box.hide()
+        )
+
+    def _upd_later(self) -> None:
+        self._upd_skip.add((self.name, self._upd.get("latest")))
+        self.upd_box.hide()
+
+    def _upd_run(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        from .job_dialog import run_job
+
+        name, d = self.name, self._upd
+        n = int(d.get("online") or 0)
+        q = (
+            f"{n} 人が遊んでいます。止めて {d.get('latest')} にアップデートしてもいいですか?"
+            if n
+            else f"{d.get('latest')} にアップデートします。先にバックアップを作り、"
+            + ("サーバーを止めて入れ替えてから、起動し直します。" if d.get("running") else "入れ替えます。")
+        )
+        if QMessageBox.question(self, "アップデート", q) != QMessageBox.StandardButton.Yes:
+            return
+
+        def go() -> None:
+            self.ctl.call(
+                "POST",
+                f"/servers/{name}/bds-update",
+                {"force": bool(n)},
+                on=lambda r: run_job(self.ctl, "アップデート", r["job"], lambda _j: self.load_update(), retry=go),
+                on_err=lambda e: QMessageBox.warning(self, "アップデート", getattr(e, "message", str(e))),
+            )
+
+        go()
+
     def show_server(self, name: str | None) -> None:
         self.name = name
         has = name is not None and name in self.ctl.servers
@@ -685,6 +766,7 @@ class ServerDetailPage(QWidget):
                 self.mon_sub.setText("")
                 self._mon_fetch(force=True)
             self.refresh()
+        self.load_update()
         proxy = bool(has and (self.ctl.servers[name].get("kind") or {}).get("proxy"))
         for t in (
             self.players_tab,
@@ -713,7 +795,8 @@ class ServerDetailPage(QWidget):
         self.settings_tab.set_proxy(proxy)
         kind = self.plugins_tab.kind_of(s)  # プラグイン/Modのサーバーだけタブを出す(表記も分ける)
         self.tabs.setTabVisible(self.plugins_index, kind is not None)
-        self.tabs.setTabText(self.plugins_index, "Mod" if kind == "mod" else "プラグイン")
+        hybrid = str((s.get("info") or {}).get("type") or "") in ("mohist", "arclight")
+        self.tabs.setTabText(self.plugins_index, "プラグイン・Mod" if hybrid else "Mod" if kind == "mod" else "プラグイン")
         if kind is None and self.tabs.currentIndex() == self.plugins_index:
             self.tabs.setCurrentIndex(0)
         if kind != getattr(self, "_plugin_kind", "?"):

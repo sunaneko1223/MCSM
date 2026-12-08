@@ -632,6 +632,13 @@ class MainWindow(QMainWindow):
             self.call("GET", "/web/config", on=self.got_web_config, on_err=lambda _e: None)
             self.call("GET", "/discord", on=self.got_discord_config, on_err=lambda _e: None)
             self.call("GET", "/java/config", on=self.set_java_auto, on_err=lambda _e: None)
+        elif t == "update":
+            if ev.get("state") == "available":
+                self.notify("アップデート", f"{ev.get('server')}: 新しいバージョン {ev.get('latest')} があります")
+            elif ev.get("state") == "failed":
+                self.notify("アップデート", f"{ev.get('server')} をアップデートできませんでした: {ev.get('message', '')}")
+            if ev.get("server") == self.detail_page.name:
+                self.detail_page.load_update()
         elif t == "web_pending":
             QTimer.singleShot(0, lambda e=ev: self._web_pending(e["pending"]))
         elif t == "ai_confirm":

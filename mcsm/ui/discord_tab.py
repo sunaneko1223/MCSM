@@ -433,12 +433,18 @@ class DiscordTab(QScrollArea):
         else:
             self.ch_desc.setText("Discord のチャンネルの設定 › 連携サービス › ウェブフック で作った URL を貼ります。")
         events = d.get("events", {})
+        kinds = d.get("kinds", {})
+        any_bds = False
         for r, (name, s) in enumerate(d.get("servers", {}).items(), start=1):
-            self.ch_grid.addWidget(_lb(name, "RowTitle"), r, 0)
+            bds = kinds.get(name) == "bds"
+            any_bds = any_bds or bds
+            self.ch_grid.addWidget(_lb(f"{name}\n(統合版)" if bds else name, "RowTitle"), r, 0)
             col = 1
             if bot:
                 for key in ("notify", "chat", "console"):
                     cb = self._channel_combo(s.get(key, ""))
+                    if bds and key == "chat":
+                        cb.setToolTip("統合版はチャットをログに出さないので、Discord → マイクラ の一方向だけです")
                     cb.currentIndexChanged.connect(lambda _i, n=name, k=key, w=cb: self._set_server(n, {k: w.currentData()}))
                     self.ch_grid.addWidget(cb, r, col)
                     col += 1
@@ -446,6 +452,9 @@ class DiscordTab(QScrollArea):
                 for key in ("notify_hook", "chat_hook"):
                     le = QLineEdit(s.get(key, ""))
                     le.setPlaceholderText("https://discord.com/api/webhooks/…")
+                    if bds and key == "chat_hook":
+                        le.setPlaceholderText("統合版では使えません")
+                        le.setEnabled(bool(le.text()))
                     le.editingFinished.connect(lambda n=name, k=key, w=le: self._set_server(n, {k: w.text().strip()}))
                     self.ch_grid.addWidget(le, r, col)
                     col += 1
@@ -465,9 +474,22 @@ class DiscordTab(QScrollArea):
                 )
             )
             self.ch_grid.addWidget(test, r, col + 1)
+        self._bds_note(any_bds, bot)
 
     def _warn(self, e) -> None:
         QMessageBox.warning(self, "Discord 連携", getattr(e, "message", str(e)))
+
+    def _bds_note(self, any_bds: bool, bot: bool) -> None:
+        if any_bds:
+            self.ch_desc.setText(
+                self.ch_desc.text()
+                + (
+                    "\n統合版(BDS)はチャットをログに出さないので、マイクラ → Discord のチャットは届きません"
+                    "(Discord → マイクラ はできます)。"
+                    if bot
+                    else "\n統合版(BDS)はチャットをログに出さないので、チャットは使えません(通知は使えます)。"
+                )
+            )
 
     def _set_server(self, name: str, change: dict) -> None:
         cur = dict(self.info.get("servers", {}).get(name, {}))

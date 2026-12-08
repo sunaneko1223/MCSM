@@ -316,17 +316,6 @@ class ExternalSection(QWidget):
         bv.addWidget(card)
         self.error = _lb("", color=BAD)
         bv.addWidget(self.error)
-        # ---- Tailscale(今後)----
-        ts = QFrame()
-        ts.setStyleSheet(f"QFrame{{border:1px dashed {theme.BORDER};border-radius:12px}} QLabel{{border:0}}")
-        th = QHBoxLayout(ts)
-        th.setContentsMargins(18, 10, 18, 10)
-        th.addWidget(_lb("ポートを開けられないとき", "RowTitle"))
-        th.addWidget(_lb("Tailscale でつなぐ(外部サービス)", "RowDesc"), 1)
-        soon = QLabel("今後追加")
-        soon.setObjectName("Soon")
-        th.addWidget(soon)
-        v.addWidget(ts)
 
     # ---------------- 読み込み ----------------
     def load(self) -> None:

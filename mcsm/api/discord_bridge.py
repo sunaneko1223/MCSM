@@ -21,21 +21,21 @@ import threading
 import time
 from pathlib import Path
 
-from ..core.events import LogLine, PlayersChanged, StateChanged
+from ..core.events import BdsUpdate, LogLine, PlayersChanged, StateChanged
 from ..core.logparse import parse_line
 from ..core.state import State
 from ..core.webauth import can_see
 
 log = logging.getLogger("mcsm.discord")
 
-EVENTS = {"start": "起動", "stop": "停止", "crash": "落ちた", "join": "参加", "leave": "退出"}
+EVENTS = {"start": "起動", "stop": "停止", "crash": "落ちた", "join": "参加", "leave": "退出", "update": "アップデート"}
 PERMS = ("view", "power", "cmd")
 ACCOUNT_PERMS = {"admin": set(PERMS), "operator": set(PERMS), "viewer": {"view"}}
 LINK_TTL = 600  # /mcsm link のコードの有効時間(秒)
 CONSOLE_FLUSH = 3.0  # コンソールのログをまとめて流す間隔(秒)
 CONSOLE_KEEP = 200  # 送りきれないときに残す行数
 INVITE_PERMS = 1024 + 2048 + 16384 + 65536  # チャンネルを見る・送る・埋め込み・履歴
-COLORS = {"start": 0x34D399, "stop": 0x949BA4, "crash": 0xF2A65A, "join": 0x7AA2F7, "leave": 0x949BA4, "test": 0x34D399}
+COLORS = {"update": 0x7AA2F7, "start": 0x34D399, "stop": 0x949BA4, "crash": 0xF2A65A, "join": 0x7AA2F7, "leave": 0x949BA4, "test": 0x34D399}
 CHAT_RE = re.compile(r"^(?:\[Not Secure\]\s*)?<(?P<name>[^<>]{1,40})>\s(?P<text>.+)$")
 WEBHOOK_RE = re.compile(r"^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+$")
 _MD = re.compile(r"([\\*_~|`>])")
@@ -148,9 +148,10 @@ class DiscordBridge:
         with self._lock:
             c = self.cfg
             tok = c["token"]
-            servers = {}
+            servers, kinds = {}, {}
             for s in self.service.list_servers():
                 servers[s["name"]] = self.server_cfg(s["name"])
+                kinds[s["name"]] = (s.get("kind") or {}).get("key", "") if isinstance(s.get("kind"), dict) else ""
             return {
                 "enabled": c["enabled"],
                 "mode": c["mode"],
@@ -159,6 +160,7 @@ class DiscordBridge:
                 "app_id": c["app_id"],
                 "invite_url": invite_url(c["app_id"]) if c["app_id"] else "",
                 "servers": servers,
+                "kinds": kinds,  # 統合版公式(bds)はチャットをログに出さないので、マイクラ → Discord のチャットは使えない
                 "roles": c["roles"],
                 "links": [self._public_link(x) for x in c["links"]],
                 "status": dict(self.status),
@@ -332,6 +334,14 @@ class DiscordBridge:
             self._on_players(e.server, list(e.online))
         elif isinstance(e, LogLine):
             self._on_log(e.server, e.text)
+        elif isinstance(e, BdsUpdate):
+            title = {
+                "available": f"{e.server}: 新しいバージョン {e.latest} があります",
+                "done": f"{e.server} を {e.latest} にアップデートしました",
+                "failed": f"{e.server} を {e.latest} にアップデートできませんでした",
+            }.get(e.state, "")
+            desc = f"今は {e.current}。MCSM の画面から入れられます" if e.state == "available" else e.message
+            self.notify(e.server, "update", title, desc)
 
     def _on_state(self, e: StateChanged) -> None:
         d = self._describe(e.server)

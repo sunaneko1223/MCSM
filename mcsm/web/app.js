@@ -307,6 +307,16 @@ async function moreTab(body, s) {
 
 async function dashTab(body, s) {
   const pub = s.public || {};
+  if (s.kind && s.kind.key === "bds") {
+    const u = await api("GET", `/servers/${enc(s.name)}/bds-update`).catch(() => null);
+    if (u && u.available) body.append(el("div", { class: "card row wrap" },
+      el("div", { class: "grow" }, el("b", {}, `新しいバージョンがあります: ${u.latest}`), el("div", { class: "muted small" }, `今は ${u.current}。統合版はクライアントとサーバーのバージョンが違うと入れません。`)),
+      can("admin") ? el("button", { class: "pri", disabled: u.updating, onclick: async () => {
+        if (!confirm(u.online ? `${u.online} 人が遊んでいます。止めて ${u.latest} にアップデートしますか?` : `${u.latest} にアップデートします(先にバックアップを作ります)。`)) return;
+        const j = await run(api("POST", `/servers/${enc(s.name)}/bds-update`, { force: !!u.online }), "アップデートしています…");
+        S.onJob = (job) => { if (j && job.id === j.job.id && job.state !== "running") { toast(job.state === "done" ? job.stage : job.message || "できませんでした"); render(); } };
+      } }, u.updating ? "アップデートしています…" : "アップデートする") : null));
+  }
   body.append(el("div", { class: "stat" },
     stat("状態", s.state_label), stat("プレイヤー", `${(s.online || []).length} / ${s.max_players ?? "-"}`),
     stat("メモリ", s.mem_mb != null ? fmtMB(s.mem_mb) + (s.xmx_mb ? " / " + fmtMB(s.xmx_mb) : "") : "-"), stat("CPU", s.cpu != null ? s.cpu + " %" : "-")));
@@ -382,29 +392,35 @@ async function worldsTab(body, s) {
 }
 
 async function pluginsTab(body, s) {
-  const d = await api("GET", `/servers/${enc(s.name)}/plugins`);
+  S.plugWhich = S.plugWhich || {};
+  const mods = S.plugWhich[s.name] === "mods"; // ハイブリッド(Mohist・Arclight)の Mod 側
+  const d = await api("GET", `/servers/${enc(s.name)}/plugins${mods ? "?which=mods" : ""}`);
+  const wb = (b) => (mods ? { ...b, which: "mods" } : b);
   const word = d.addon_label || "プラグイン";
   if (d.vanilla) { body.append(el("div", { class: "card muted" }, "このサーバーはプラグイン・Mod を使えません(Vanilla)。")); return; }
   const adm = can("admin");
-  const ext = (s.kind && s.kind.addon_ext) || ".jar";
-  if (adm) body.append(el("div", { class: "row wrap" }, el("div", { class: "grow" }),
-    uploadButton(s, "plugin", ext, `+ ファイルから追加(${ext})`),
+  const ext = mods ? ".jar" : (s.kind && s.kind.addon_ext) || ".jar";
+  const seg = d.hybrid ? el("div", { class: "seg" }, [["plugins", "プラグイン"], ["mods", "Mod"]].map(([k, l]) =>
+    el("button", { class: (k === "mods") === mods ? "on" : "", onclick: () => { S.plugWhich[s.name] = k; render(); } }, l))) : null;
+  if (seg && !adm) body.append(el("div", { class: "row wrap" }, seg));
+  if (adm) body.append(el("div", { class: "row wrap" }, seg, el("div", { class: "grow" }),
+    uploadButton(s, "plugin", ext, `+ ファイルから追加(${ext})`, mods ? "&which=mods" : ""),
     d.sources && d.sources.length ? el("button", { class: "pri", onclick: () => marketModal(s, d) }, "探して入れる") : null));
   if (d.running) body.append(el("div", { class: "notice" }, "変更はサーバーの再起動から反映されます。"));
   body.append(el("div", { class: "card list" }, el("h3", {}, `${word}(${d.plugins.length})`),
     d.plugins.length ? d.plugins.map((p) => el("div", { class: "item" },
       el("div", { class: "grow" }, el("b", {}, p.name || p.file), p.version ? txt("  " + p.version, "muted") : null, el("div", { class: "muted small" }, p.file)),
-      adm ? el("label", { class: "row small" }, el("input", { type: "checkbox", checked: p.enabled, onchange: (e) => run(api("POST", `/servers/${enc(s.name)}/plugins/toggle`, { file: p.file, enabled: e.target.checked }), e.target.checked ? "有効にしました" : "無効にしました") }), "有効") : txt(p.enabled ? "有効" : "無効", "muted"),
-      adm ? el("button", { class: "sm dan", onclick: () => confirm(`${p.name || p.file} を削除します(ごみ箱へ)。`) && run(api("POST", `/servers/${enc(s.name)}/plugins/delete`, { file: p.file }), "削除しました").then(render) }, "削除") : null))
+      adm ? el("label", { class: "row small" }, el("input", { type: "checkbox", checked: p.enabled, onchange: (e) => run(api("POST", `/servers/${enc(s.name)}/plugins/toggle`, wb({ file: p.file, enabled: e.target.checked })), e.target.checked ? "有効にしました" : "無効にしました") }), "有効") : txt(p.enabled ? "有効" : "無効", "muted"),
+      adm ? el("button", { class: "sm dan", onclick: () => confirm(`${p.name || p.file} を削除します(ごみ箱へ)。`) && run(api("POST", `/servers/${enc(s.name)}/plugins/delete`, wb({ file: p.file })), "削除しました").then(render) }, "削除") : null))
       : el("div", { class: "muted" }, "入っていません")));
 }
-function uploadButton(s, kind, accept, label) {
+function uploadButton(s, kind, accept, label, extra = "") {
   const f = el("input", { type: "file", accept, class: "hidden" });
   f.addEventListener("change", async () => {
     const file = f.files[0];
     if (!file) return;
     toast("送っています…");
-    const r = await fetch(`/web/api/upload/${enc(s.name)}/${kind}?filename=${enc(file.name)}`, { method: "POST", credentials: "same-origin", headers: { "X-MCSM": "1" }, body: file });
+    const r = await fetch(`/web/api/upload/${enc(s.name)}/${kind}?filename=${enc(file.name)}${extra}`, { method: "POST", credentials: "same-origin", headers: { "X-MCSM": "1" }, body: file });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) alert(d.message || "送れませんでした"); else { toast("入れました"); render(); }
   });
@@ -418,12 +434,12 @@ async function marketModal(s, pd) {
   const search = async () => {
     out.replaceChildren(el("div", { class: "muted" }, "探しています…"));
     try {
-      const r = await api("GET", `/servers/${enc(s.name)}/market/search?source=${src.value}&q=${enc(q.value)}`);
+      const r = await api("GET", `/servers/${enc(s.name)}/market/search?source=${src.value}&q=${enc(q.value)}${pd.which === "mods" ? "&which=mods" : ""}`);
       out.replaceChildren(...(r.results.length ? r.results.map((p) => el("div", { class: "item" },
         el("div", { class: "grow" }, el("b", {}, p.title), txt(`  ${p.author || ""} ・ ${(p.downloads || 0).toLocaleString()}`, "muted"), el("div", { class: "muted small" }, p.description || "")),
         p.installed ? txt("入っています", "muted") : el("button", { class: "sm pri", onclick: async (e) => {
           e.target.disabled = true;
-          const j = await run(api("POST", `/servers/${enc(s.name)}/market/install`, { targets: [{ source: src.value, id: p.id }] }));
+          const j = await run(api("POST", `/servers/${enc(s.name)}/market/install`, { targets: [{ source: src.value, id: p.id }], ...(pd.which === "mods" ? { which: "mods" } : {}) }));
           e.target.textContent = "入れています…";
           S.onJob = (job) => { if (job.id === j.job.id && job.state !== "running") { e.target.textContent = job.state === "done" ? "入れました" : "失敗"; if (job.state !== "done") alert(job.message); } };
         } }, "入れる"))) : [el("div", { class: "muted" }, "見つかりませんでした")]));

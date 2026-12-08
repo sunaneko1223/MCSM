@@ -20,6 +20,7 @@ from ..core.command import LaunchConfig
 from ..core.events import (
     AiActivity,
     AiConfirm,
+    BdsUpdate,
     Event,
     JobProgress,
     LogLine,
@@ -98,6 +99,8 @@ def event_to_dict(e: Event) -> dict:
         return {"type": "schedules", "server": e.server}
     if isinstance(e, PortsChanged):
         return {"type": "ports", "server": e.server}
+    if isinstance(e, BdsUpdate):
+        return {"type": "update", "server": e.server, "current": e.current, "latest": e.latest, "state": e.state, "message": e.message}
     if isinstance(e, WebPending):
         return {"type": "web_pending", "pending": e.pending}
     return {"type": "unknown"}
@@ -213,15 +216,34 @@ class NoteBody(BaseModel):
 class PluginToggleBody(BaseModel):
     file: str
     enabled: bool
+    which: str | None = None
 
 
 class PluginDeleteBody(BaseModel):
     file: str
     permanent: bool = False
+    which: str | None = None
 
 
 class PluginAddBody(BaseModel):
     path: str
+    which: str | None = None
+
+
+class TailscaleBody(BaseModel):
+    funnel: bool
+
+
+class TailscaleFwBody(BaseModel):
+    allow: bool
+
+
+class BdsUpdateBody(BaseModel):
+    force: bool = False
+
+
+class BdsAutoBody(BaseModel):
+    auto: bool
 
 
 class DiscordBody(BaseModel):
@@ -340,6 +362,7 @@ class PackRequiredBody(BaseModel):
 
 class InstallBody(BaseModel):
     targets: list[dict]
+    which: str | None = None
 
 
 class ShutdownBody(BaseModel):
@@ -386,6 +409,16 @@ def create_app(
 
     metrics = Metrics(service)
 
+    async def _bds_watch() -> None:
+        """統合版公式の新しいバージョン: 起動して1分後と、そのあと30分ごと(確かめに行くのは6時間ごと)。"""
+        await asyncio.sleep(60)
+        while True:
+            try:
+                await service.bds_watch_once()
+            except Exception:
+                logging.getLogger("mcsm.bds").exception("アップデートの確認に失敗しました")
+            await asyncio.sleep(1800)
+
     async def _renew_ports() -> None:
         while True:
             await asyncio.sleep(300)
@@ -404,19 +437,24 @@ def create_app(
         scheduler.start()
         metrics.start()
         port_task = asyncio.get_running_loop().create_task(_renew_ports())
+        bds_task = asyncio.get_running_loop().create_task(_bds_watch())
         if discord_bridge.cfg["enabled"]:
             asyncio.get_running_loop().create_task(discord_bridge.start())
         if web_host_enabled and webauth.config()["enabled"]:
             await web_box["host"].start()
             if web_box["ext"].config()["enabled"]:
                 asyncio.get_running_loop().create_task(web_box["ext"].start())  # 証明書を待つと起動が遅くなるので後ろで
+            if web_box["ts"].config()["funnel"]:
+                asyncio.get_running_loop().create_task(web_box["ts"].start())
         yield
         await discord_bridge.stop()
+        await web_box["ts"].stop()
         await web_box["ext"].stop()
         await web_box["host"].stop()
         await scheduler.stop()
         await metrics.stop()
         port_task.cancel()
+        bds_task.cancel()
         await service.close_all_ports()  # 開けたままにしない
 
     ws_queues: set[asyncio.Queue] = set()  # 接続中のイベントの送り先(終了時に閉じるため)
@@ -435,6 +473,12 @@ def create_app(
         logging.getLogger("mcsm.web").warning("インターネットから使う機能を読み込めませんでした: %s", e)
         web_box["ext"] = _NoExternal(str(e))
     app.state.web_ext = web_box["ext"]
+    from .web_tailscale import TailscaleWeb
+
+    web_box["ts"] = TailscaleWeb(
+        app, token, webauth, service, service.registry_path.parent / "web" / "uploads", service.registry_path.parent / "web"
+    )
+    app.state.web_ts = web_box["ts"]
     app.state.web = web_box["host"]
     app.state.webauth = webauth
     from .discord_bridge import DiscordBridge, DiscordError, check_token
@@ -655,20 +699,20 @@ def create_app(
 
     # ---- プラグイン(ステップ④) ----
     @app.get("/api/v1/servers/{name}/plugins", dependencies=[r])
-    async def plugins_list(name: str):
-        return await service.list_plugins(name)
+    async def plugins_list(name: str, which: str = ""):
+        return await service.list_plugins(name, which or None)
 
     @app.post("/api/v1/servers/{name}/plugins/toggle", dependencies=[r])
     async def plugins_toggle(name: str, body: PluginToggleBody):
-        return {"file": service.toggle_plugin(name, body.file, body.enabled)}
+        return {"file": service.toggle_plugin(name, body.file, body.enabled, body.which)}
 
     @app.post("/api/v1/servers/{name}/plugins/delete", dependencies=[r])
     async def plugins_delete(name: str, body: PluginDeleteBody):
-        return await service.delete_plugin(name, body.file, body.permanent)
+        return await service.delete_plugin(name, body.file, body.permanent, body.which)
 
     @app.post("/api/v1/servers/{name}/plugins/add", dependencies=[r])
     async def plugins_add(name: str, body: PluginAddBody):
-        return service.add_plugin_file(name, body.path)
+        return service.add_plugin_file(name, body.path, body.which)
 
     @app.get("/api/v1/servers/{name}/packs", dependencies=[r])
     async def packs_list(name: str):
@@ -693,16 +737,16 @@ def create_app(
         return {"ok": True}
 
     @app.get("/api/v1/servers/{name}/market/search", dependencies=[r])
-    async def market_search(name: str, source: str = "modrinth", q: str = "", sort: str = "downloads", offset: int = 0):
-        return await service.market_search(name, source, q, sort, offset)
+    async def market_search(name: str, source: str = "modrinth", q: str = "", sort: str = "downloads", offset: int = 0, which: str = ""):
+        return await service.market_search(name, source, q, sort, offset, which or None)
 
     @app.get("/api/v1/servers/{name}/market/releases", dependencies=[r])
-    async def market_releases(name: str, source: str, project_id: str):
-        return await service.market_releases(name, source, project_id)
+    async def market_releases(name: str, source: str, project_id: str, which: str = ""):
+        return await service.market_releases(name, source, project_id, which or None)
 
     @app.post("/api/v1/servers/{name}/market/install", dependencies=[r])
     async def market_install(name: str, body: InstallBody):
-        return {"job": service.install_plugins(name, body.targets)}
+        return {"job": service.install_plugins(name, body.targets, body.which)}
 
     # ---- 作成(ステップ②) ----
     @app.get("/api/v1/create/defaults", dependencies=[r])
@@ -960,10 +1004,66 @@ def create_app(
             await host.start()
             if web_box["ext"].config()["enabled"] and not web_box["ext"].running:
                 asyncio.get_running_loop().create_task(web_box["ext"].start())
+            if web_box["ts"].config()["funnel"] and not web_box["ts"].running:
+                asyncio.get_running_loop().create_task(web_box["ts"].start())
         elif not cfg["enabled"]:
+            await web_box["ts"].stop()
             await web_box["ext"].stop()
             await host.stop()
         return host.info()
+
+    # ---- 統合版公式のアップデート ----
+    @app.get("/api/v1/servers/{name}/bds-update", dependencies=[r])
+    async def bds_update_info(name: str, force: bool = False):
+        return await service.bds_update_info(name, force)
+
+    @app.post("/api/v1/servers/{name}/bds-update", dependencies=[r])
+    async def bds_update(name: str, body: BdsUpdateBody):
+        return {"job": await service.bds_update(name, body.force)}
+
+    @app.put("/api/v1/servers/{name}/bds-update/auto", dependencies=[r])
+    async def bds_update_auto(name: str, body: BdsAutoBody):
+        service.set_bds_auto_update(name, body.auto)
+        return await service.bds_update_info(name)
+
+    # ---- Tailscale ----
+    @app.get("/api/v1/web/tailscale", dependencies=[r])
+    async def web_tailscale():
+        from ..core import firewall as fw
+        from ..core import tailscale as ts
+
+        d = await web_box["ts"].info()
+        name, exe, ports = _web_fw_args()
+        st = await asyncio.to_thread(fw.status, "Web版 Tailscale", exe, ports)
+        return {**d, "fw_supported": st.get("supported"), "allowed": st.get("state") == "mine", "remote": ts.REMOTE}
+
+    @app.put("/api/v1/web/tailscale", dependencies=[r])
+    async def web_tailscale_set(body: TailscaleBody):
+        await web_box["ts"].set_funnel(body.funnel)
+        return await web_tailscale()
+
+    @app.post("/api/v1/web/tailscale/firewall", dependencies=[r])
+    async def web_tailscale_fw(body: TailscaleFwBody):
+        from ..core import firewall as fw
+        from ..core import tailscale as ts
+
+        _n, exe, ports = _web_fw_args()
+        try:
+            if body.allow:
+                await asyncio.to_thread(fw.allow, "Web版 Tailscale", exe, ports, [], ts.REMOTE)
+            else:
+                await asyncio.to_thread(fw.remove, "Web版 Tailscale")
+        except fw.FirewallError as e:
+            raise ServiceError("firewall", str(e)) from e
+        return await web_tailscale()
+
+    @app.get("/api/v1/servers/{name}/tailscale", dependencies=[r])
+    async def server_tailscale(name: str):
+        return await service.tailscale_info(name)
+
+    @app.post("/api/v1/servers/{name}/tailscale", dependencies=[r])
+    async def server_tailscale_set(name: str, body: TailscaleFwBody):
+        return await service.tailscale_allow(name, body.allow)
 
     # ---- Discord 連携 ----
     @app.get("/api/v1/discord", dependencies=[r])
@@ -1130,6 +1230,8 @@ def create_app(
     async def web_invite():
         tok = webauth.create_invite()
         ext = web_box["ext"].urls()  # インターネットから使えるなら、そのアドレスを先に(QR はいちばん上)
+        tsu = web_box["ts"].urls()
+        ext = [*ext, *([tsu["funnel"]] if tsu["funnel"] else [])]
         lan = web_box["host"].info()["addresses"]
         return {"token": tok, "urls": [f"{a}/invite/{tok}" for a in [*ext, *lan]], "internet": len(ext)}
 
