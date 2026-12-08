@@ -122,8 +122,20 @@ class ShutdownGuard:
         if not user32.RegisterClassW(ctypes.byref(wc)):
             log.warning("受け口を登録できませんでした(%s)", ctypes.get_last_error())
             return
-        # 終了の知らせはトップレベルの窓にしか来ないので、見えない普通の窓を作る(表示はしない)
-        hwnd = user32.CreateWindowExW(0, wc.lpszClassName, "MCSM", 0, 0, 0, 0, 0, None, None, hinst, None)
+        # 終了の知らせはトップレベルの窓にしか来ないので、見えない窓を作る。
+        # 普通の窓(WS_OVERLAPPED=0)だと、タイトル「MCSM」の小さな窓が一瞬見えることがあるので、
+        # 枠のない WS_POPUP・タスクバーに出ないツール窓にして、念のため隠す
+        ws_popup, ws_ex_toolwindow, ws_ex_noactivate = 0x80000000, 0x00000080, 0x08000000
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+        ]  # fmt: skip
+        hwnd = user32.CreateWindowExW(
+            ws_ex_toolwindow | ws_ex_noactivate, wc.lpszClassName, "MCSM", ws_popup, 0, 0, 0, 0, None, None, hinst, None
+        )
+        if hwnd:
+            user32.ShowWindow(hwnd, 0)  # SW_HIDE
         if not hwnd:
             log.warning("受け口の窓を作れませんでした(%s)", ctypes.get_last_error())
             return
