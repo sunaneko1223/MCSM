@@ -27,6 +27,8 @@ from ..core.webauth import AuthError, WebAuth, can_see
 COOKIE = "mcsm_dev"
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAX_UPLOAD = 200 * 1024 * 1024
+MAX_WORLD_UPLOAD = 2 * 1024 * 1024 * 1024  # ワールドは大きいので別の上限
+EXPORT_TTL = 3600  # 書き出した zip をダウンロードできる時間(秒)
 
 # 役割ごとにできること
 VIEW, OPERATE, ADMIN, DENY = "view", "operate", "admin", "deny"
@@ -322,7 +324,9 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
 
     # ---------- ファイルを送る(プラグイン・アドオン)----------
     @app.post("/web/api/upload/{server}/{kind}")
-    async def upload(server: str, kind: str, request: Request, filename: str = "", which: str = ""):
+    async def upload(server: str, kind: str, request: Request, filename: str = "", which: str = "", name: str = "", activate: str = ""):
+        if kind == "world":  # ワールドは大きいので別の受け口(下)
+            return await upload_world(server, request, filename, name, activate)
         u = user(request)
         if u is None:
             return err("login", "ログインしてください", 401)
@@ -355,6 +359,152 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             return Response(r.content, status_code=r.status_code, media_type="application/json")
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    # ---------- 自分のアカウント(Discord とつなぐ)----------
+    def bridge():
+        return getattr(local_app.state, "discord", None)
+
+    def my_links(acc_id: str) -> list[dict]:
+        b = bridge()
+        if b is None:
+            return []
+        return [b._public_link(x) for x in b.cfg.get("links", []) if x.get("account") == acc_id]
+
+    @app.get("/web/api/me/discord")
+    async def me_discord(request: Request):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        b = bridge()
+        return {"available": b is not None, "enabled": bool(b and b.cfg.get("enabled")), "links": my_links(u["account"]["id"])}
+
+    @app.post("/web/api/me/discord")
+    async def me_discord_link(request: Request):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        b = bridge()
+        if b is None:
+            return err("unavailable", "Discord 連携が使えません")
+        from .discord_bridge import DiscordError
+
+        code = str((await body(request)).get("code", ""))
+        try:
+            b.link(code, u["account"]["id"])
+        except DiscordError as e:
+            return err(e.code, e.message)
+        return {"links": my_links(u["account"]["id"])}
+
+    @app.delete("/web/api/me/discord/{discord_id}")
+    async def me_discord_unlink(discord_id: str, request: Request):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        b = bridge()
+        acc_id = u["account"]["id"]
+        if b is None or not any(x["discord_id"] == discord_id for x in my_links(acc_id)):
+            return err("not_found", "つながっていません", 404)  # 自分につながっているものだけ外せる
+        b.unlink(discord_id)
+        return {"links": my_links(acc_id)}
+
+    # ---------- ワールドを送る・持ち帰る ----------
+    async def _after_job(job_id: str, folder: Path, keep: float = 0) -> None:
+        """取り込み・書き出しの仕事が終わるまで待ってから、一時フォルダを消す。"""
+        try:
+            while True:
+                await asyncio.sleep(1)
+                j = next((x for x in service.jobs() if x.get("id") == job_id), None)
+                if j is None or j.get("state") != "running":
+                    break
+            if keep and j is not None and j.get("state") == "done":
+                await asyncio.sleep(keep)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    _exports: dict[str, dict] = {}
+
+    async def upload_world(server: str, request: Request, filename: str = "", name: str = "", activate: str = ""):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        bad = check(u["account"], "POST", f"/servers/{server}/worlds/new")  # ワールドを変えるのと同じ権限(管理者)
+        if bad is not None:
+            return bad
+        fname = Path(filename).name
+        if not re.fullmatch(r"[^\\/:*?\"<>|\x00-\x1f]{1,150}\.(zip|mcworld)", fname, re.IGNORECASE):
+            return err("invalid", "zip か .mcworld のファイルを選んでください")
+        if not name.strip():
+            name = Path(fname).stem
+        folder = upload_dir / ("w-" + secrets.token_hex(8))
+        folder.mkdir(parents=True)
+        dest = folder / (Path(fname).stem + ".zip")  # .mcworld も中身は zip
+        size = 0
+        try:
+            with open(dest, "wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_WORLD_UPLOAD:
+                        shutil.rmtree(folder, ignore_errors=True)
+                        return err("too_big", "ファイルが大きすぎます(2GBまで)")
+                    f.write(chunk)
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        r = await inner.post(
+            f"/api/v1/servers/{server}/worlds/import",
+            json={"source": str(dest), "name": name.strip(), "activate": activate in ("1", "true")},
+            headers=H,
+        )
+        if r.status_code != 200:
+            shutil.rmtree(folder, ignore_errors=True)
+            return Response(r.content, status_code=r.status_code, media_type="application/json")
+        job = (r.json().get("job") or {}).get("id")
+        if job:
+            asyncio.get_running_loop().create_task(_after_job(job, folder))
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+        return Response(r.content, status_code=200, media_type="application/json")
+
+    @app.post("/web/api/export/{server}/world")
+    async def export_world(server: str, request: Request):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        bad = check(u["account"], "POST", f"/servers/{server}/worlds/new")
+        if bad is not None:
+            return bad
+        world = str((await body(request)).get("world", ""))
+        if not re.fullmatch(r"[^\\/:*?\"<>|\x00-\x1f]{1,100}", world) or world in (".", ".."):
+            return err("invalid", "ワールドの名前が正しくありません")
+        tok = secrets.token_urlsafe(18)
+        folder = upload_dir / ("x-" + secrets.token_hex(8))
+        folder.mkdir(parents=True)
+        out = folder / f"{world}.zip"
+        r = await inner.post(f"/api/v1/servers/{server}/worlds/export", json={"world": world, "out_path": str(out)}, headers=H)
+        if r.status_code != 200:
+            shutil.rmtree(folder, ignore_errors=True)
+            return Response(r.content, status_code=r.status_code, media_type="application/json")
+        d = r.json()
+        _exports[tok] = {"path": out, "account": u["account"]["id"], "server": server}
+        job = (d.get("job") or {}).get("id")
+        loop = asyncio.get_running_loop()
+
+        async def cleanup() -> None:
+            await _after_job(job, folder, keep=EXPORT_TTL)
+            _exports.pop(tok, None)
+
+        loop.create_task(cleanup())
+        return {**d, "download": f"/web/api/download/{tok}"}
+
+    @app.get("/web/api/download/{tok}")
+    async def download(tok: str, request: Request):
+        u = user(request)
+        e = _exports.get(tok)
+        if u is None or e is None or e["account"] != u["account"]["id"]:
+            return err("not_found", "見つかりません。もう一度ダウンロードしてください", 404)
+        if not e["path"].is_file():
+            return err("not_ready", "まだ書き出しています", 409)
+        return FileResponse(e["path"], filename=e["path"].name, media_type="application/zip")
 
     # ---------- お知らせ ----------
     @app.websocket("/web/api/events")

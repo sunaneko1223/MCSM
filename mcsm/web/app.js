@@ -55,6 +55,17 @@ async function auth(method, path, body) {
   if (!r.ok) throw new ApiError(r.status, d);
   return d;
 }
+async function me(method, path, body) {
+  const r = await fetch("/web/api/me" + path, {
+    method, credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-MCSM": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) { boot(); throw new ApiError(401, d); }
+  if (!r.ok) throw new ApiError(r.status, d);
+  return d;
+}
 function run(p, okMsg) {
   return p.then((d) => { if (okMsg) toast(okMsg); return d; }).catch((e) => { if (e.status !== 401) alert(e.message); throw e; });
 }
@@ -208,6 +219,7 @@ function nav() {
   return el("div", { class: "side" }, el("div", { class: "logo" }, el("i"), "MCSM", txt(" Web", "muted")),
     item("#/", "サーバー一覧", !r[0] || r[0] === "s"),
     can("admin") ? item("#/create", "+ 新しいサーバー", r[0] === "create") : null,
+    item("#/account", "アカウント", r[0] === "account"),
     el("div", { class: "user" }, el("div", {}, el("b", {}, S.me.name), " ", txt(roleLabel(), "pill RUNNING")),
       el("div", { class: "muted" }, S.device || ""), S.pc ? el("div", { class: "muted" }, "PC: " + S.pc) : null,
       el("a", { onclick: logout, style: "display:block;margin-top:6px;color:var(--muted)" }, "ログアウト")));
@@ -231,13 +243,57 @@ function render() {
   S.consoleView = null;
   S.onJob = null;
   const main = el("div", { class: "main" });
-  const top = el("div", { class: "top" }, el("div", { class: "logo" }, el("i"), "MCSM"), txt(`${S.me.name} ・ ${roleLabel()}`, "muted"));
+  const top = el("div", { class: "top" }, el("div", { class: "logo" }, el("i"), "MCSM"), el("a", { href: "#/account", class: "muted" }, `${S.me.name} ・ ${roleLabel()}`));
   $root.replaceChildren(el("div", { class: "app" }, nav(), el("div", { class: "grow", style: "display:flex;flex-direction:column;min-height:0" }, top, main)), bottom());
   const [p, name, tab] = S.route;
   if (!p) return listPage(main);
   if (p === "create") return can("admin") ? createPage(main) : listPage(main);
+  if (p === "account") return accountPage(main);
   if (p === "s" && S.servers[name]) { S.last = name; return detailPage(main, name, tab || "dash"); }
   location.hash = "#/";
+}
+
+// ================= アカウント(Discord とつなぐ)=================
+async function accountPage(main) {
+  main.append(el("div", { class: "head" }, el("h2", {}, "アカウント")));
+  const page = el("div", { class: "col", style: "max-width:760px" });
+  main.append(page);
+  page.append(el("div", { class: "card" }, el("h3", {}, "自分のアカウント"),
+    el("div", { class: "kv" }, txt("名前", "muted"), el("span", {}, S.me.name), txt("役割", "muted"), el("span", {}, roleLabel()),
+      S.device ? txt("この端末", "muted") : null, S.device ? el("span", {}, S.device) : null),
+    el("a", { onclick: logout, style: "display:inline-block;margin-top:10px;color:var(--danger)" }, "ログアウト")));
+  const box = el("div", { class: "card col" });
+  page.append(box);
+  let d;
+  try { d = await me("GET", "/discord"); } catch (e) { box.append(el("div", { class: "err" }, e.message)); return; }
+  const draw = () => {
+    const linked = d.links.length > 0;
+    const head = el("div", { class: "row" }, el("h3", {}, "Discord とつなぐ"), el("span", { class: "pill" + (linked ? " RUNNING" : "") }, linked ? "つないでいます" : "つないでいません"));
+    const rows = d.links.map((x) => el("div", { class: "linked" },
+      el("span", { class: "avatar" }, (x.discord_name || "?")[0].toUpperCase()),
+      el("div", { class: "grow" }, el("b", {}, x.discord_name), el("div", { class: "muted small" }, "Discord" + (x.at ? " ・ " + new Date(x.at * 1000).toLocaleDateString("ja-JP") + " につないだ" : ""))),
+      el("button", { class: "sm dan", onclick: async () => {
+        if (!confirm(`Discord の「${x.discord_name}」とのつながりを外します。`)) return;
+        try { d = await me("DELETE", "/discord/" + enc(x.discord_id)); toast("外しました"); draw(); } catch (e) { alert(e.message); }
+      } }, "外す")));
+    const code = el("input", { placeholder: "例: 7K2-Q9M", class: "code-in", autocomplete: "off", maxlength: "9" });
+    const e = el("div", { class: "err" });
+    const go = async () => {
+      if (!code.value.trim()) return;
+      e.textContent = "";
+      try { d = await me("POST", "/discord", { code: code.value }); toast("つなぎました"); draw(); } catch (x) { e.textContent = x.message; }
+    };
+    code.addEventListener("keydown", (ev) => ev.key === "Enter" && go());
+    box.replaceChildren(head,
+      !d.enabled ? el("div", { class: "notice" }, "PC の MCSM で Discord 連携がオフになっています。つないでおくと、オンにしたときから使えます。") : null,
+      linked ? rows : el("div", { class: "muted" }, `つなぐと、Discord の /mcsm コマンドをこのアカウントの役割(${roleLabel()})で使えます。`),
+      linked ? el("div", { class: "muted small" }, "別の Discord アカウントにつなぎ直すときは、外してからもう一度 /mcsm link。") : el("ol", { class: "steps" },
+        el("li", {}, "Discord で ", el("code", {}, "/mcsm link"), " を実行する"), el("li", {}, "出てきたコード(10分間使えます)を下に入れて「つなぐ」")),
+      linked ? null : el("div", { class: "row wrap", style: "align-items:flex-end" },
+        el("div", { style: "flex:1 1 220px;max-width:280px" }, el("label", { class: "f" }, "つなぐコード"), code), el("button", { class: "pri", onclick: go }, "つなぐ")),
+      linked ? null : e);
+  };
+  draw();
 }
 
 // ================= サーバー一覧 =================
@@ -379,16 +435,120 @@ async function playersTab(body, s) {
 async function worldsTab(body, s) {
   const d = await api("GET", `/servers/${enc(s.name)}/worlds`);
   const adm = can("admin");
+  const be = s.kind && s.kind.edition === "be";
   body.append(el("div", { class: "card list" }, el("h3", {}, "ワールド"),
-    d.worlds.map((w) => el("div", { class: "item" },
-      el("div", { class: "grow" }, el("b", {}, w.name), w.active ? txt(" 使用中", "pill RUNNING") : null,
-        el("div", { class: "muted" }, w.exists ? `${fmtSize(w.size)} ・ ${fmtTime(w.mtime)}` : "まだ作られていません(次の起動で作られます)")),
-      adm && !w.active ? el("button", { class: "sm", onclick: () => run(api("POST", `/servers/${enc(s.name)}/worlds/active`, { world: w.name }), "次の起動からこのワールドを使います").then(render) }, "使う") : null))));
-  if (adm) {
-    const n = el("input", { placeholder: "新しいワールドの名前" }), seed = el("input", { placeholder: "シード(なくてもよい)" });
-    body.append(el("div", { class: "card" }, el("h3", {}, "新しいワールド"), el("div", { class: "muted" }, "今のワールドは残ります。次の起動で作られます。"),
-      el("div", { class: "row wrap", style: "margin-top:8px" }, n, seed, el("button", { class: "pri", onclick: () => n.value.trim() && run(api("POST", `/servers/${enc(s.name)}/worlds/new`, { world: n.value.trim(), seed: seed.value }), "新しいワールドにしました").then(render) }, "作る"))));
+    d.worlds.map((w) => {
+      const prog = el("div", { class: "prog hidden" }, el("div", { class: "muted small" }), el("div", { class: "bar" }, el("i")));
+      const dl = adm && w.exists ? el("button", { class: "sm", onclick: () => exportWorld(s, w.name, dl, prog) }, "ダウンロード") : null;
+      return el("div", { class: "item wrap" },
+        el("div", { class: "grow" }, el("b", {}, w.name), w.active ? txt(" 使用中", "pill RUNNING") : null,
+          el("div", { class: "muted" }, w.exists ? `${fmtSize(w.size)} ・ ${fmtTime(w.mtime)}` : "まだ作られていません(次の起動で作られます)")),
+        prog, dl,
+        adm && !w.active ? el("button", { class: "sm", onclick: () => run(api("POST", `/servers/${enc(s.name)}/worlds/active`, { world: w.name }), "次の起動からこのワールドを使います").then(render) }, "使う") : null);
+    }),
+    adm ? el("div", { class: "muted small", style: "margin-top:6px" }, "ダウンロードは zip に書き出してから始まります。動いているサーバーは、書き出しの間だけ保存を止めます。") : null));
+  if (!adm) return;
+  body.append(worldUploadCard(s, be));
+  const n = el("input", { placeholder: "新しいワールドの名前" }), seed = el("input", { placeholder: "シード(なくてもよい)" });
+  body.append(el("div", { class: "card" }, el("h3", {}, "新しいワールド"), el("div", { class: "muted" }, "今のワールドは残ります。次の起動で作られます。"),
+    el("div", { class: "row wrap", style: "margin-top:8px" }, n, seed, el("button", { class: "pri", onclick: () => n.value.trim() && run(api("POST", `/servers/${enc(s.name)}/worlds/new`, { world: n.value.trim(), seed: seed.value }), "新しいワールドにしました").then(render) }, "作る"))));
+}
+// 仕事(取り込み・書き出し)が終わるまで見守る。画面が描き直されても止まらないよう、お知らせではなく問い合わせで
+async function waitJob(id, onProgress) {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 800));
+    let j;
+    try { j = (await api("GET", "/jobs")).jobs.find((x) => x.id === id); } catch (e) { if (e.status === 401) throw e; continue; }
+    if (!j) return { state: "error", message: "仕事が見つかりません" };
+    if (j.state !== "running") return j;
+    if (onProgress) onProgress(j);
   }
+}
+async function exportWorld(s, world, btn, prog) {
+  btn.disabled = true;
+  prog.classList.remove("hidden");
+  const [label, bar] = [prog.children[0], prog.children[1].firstChild];
+  label.textContent = "書き出しの準備…";
+  let r;
+  try {
+    const x = await fetch(`/web/api/export/${enc(s.name)}/world`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-MCSM": "1" }, body: JSON.stringify({ world }) });
+    r = await x.json().catch(() => ({}));
+    if (!x.ok) throw new Error(r.message || "書き出せませんでした");
+  } catch (e) { alert(e.message); btn.disabled = false; prog.classList.add("hidden"); return; }
+  const job = await waitJob(r.job.id, (j) => { if (j.percent != null) { label.textContent = `書き出し中… ${j.percent}%`; bar.style.width = j.percent + "%"; } });
+  {
+    btn.disabled = false;
+    prog.classList.add("hidden");
+    if (job.state === "done") { toast("ダウンロードを始めます"); location.href = r.download; }
+    else alert(job.message || "書き出せませんでした");
+  }
+}
+function worldUploadCard(s, be) {
+  const running = !["STOPPED", "CRASHED"].includes(s.state);
+  const file = el("input", { type: "file", accept: ".zip,.mcworld", class: "hidden" });
+  const pick = el("b", {}, "ファイルをここに置くか、押して選ぶ");
+  const zone = el("label", { class: "drop" }, file, pick, txt(be ? "統合版: .mcworld / zip ・ 2GB まで" : "Java版: ワールドの zip ・ 2GB まで", "muted"));
+  const name = el("input", { placeholder: "ワールドの名前(フォルダ名)" });
+  const now = el("input", { type: "checkbox", checked: !running, disabled: running });
+  const go = el("button", { class: "pri" }, "アップロード");
+  const prog = el("div", { class: "uprog hidden" });
+  let chosen = null;
+  const choose = (f) => {
+    if (!f) return;
+    if (!/\.(zip|mcworld)$/i.test(f.name)) { alert("zip か .mcworld のファイルを選んでください"); return; }
+    if (f.size > 2 * 1024 ** 3) { alert("ファイルが大きすぎます(2GBまで)"); return; }
+    chosen = f;
+    pick.textContent = `${f.name}(${fmtSize(f.size)})`;
+    if (!name.value.trim()) name.value = f.name.replace(/\.(zip|mcworld)$/i, "").replace(/[\\/:*?"<>|]/g, "_");
+  };
+  file.addEventListener("change", () => choose(file.files[0]));
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("on"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("on"));
+  zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("on"); choose(e.dataTransfer.files[0]); });
+  go.addEventListener("click", () => {
+    if (!chosen) { alert("ファイルを選んでください"); return; }
+    if (!name.value.trim()) { alert("ワールドの名前を入れてください"); return; }
+    const xhr = new XMLHttpRequest();
+    const label = el("span", {}, `${chosen.name} を送っています`), pct = txt("", "muted"), bar = el("i");
+    const stop = el("button", { class: "sm", onclick: () => xhr.abort() }, "やめる");
+    const note = txt("送り終わると PC で取り込み(展開)が始まります。画面は閉じないでください", "muted small");
+    prog.replaceChildren(el("div", { class: "row wrap", style: "justify-content:space-between" }, label, pct), el("div", { class: "bar" }, bar),
+      el("div", { class: "row wrap", style: "justify-content:space-between" }, note, stop));
+    prog.classList.remove("hidden");
+    go.disabled = true;
+    const done = (msg) => { go.disabled = false; if (msg) alert(msg); };
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const p = Math.round((e.loaded / e.total) * 100);
+      pct.textContent = `${fmtSize(e.loaded)} / ${fmtSize(e.total)} ・ ${p}%`;
+      bar.style.width = p + "%";
+    };
+    xhr.onabort = () => { prog.classList.add("hidden"); done(); toast("やめました"); };
+    xhr.onerror = () => { prog.classList.add("hidden"); done("送れませんでした(つながりが切れました)"); };
+    xhr.onload = async () => {
+      let d = {};
+      try { d = JSON.parse(xhr.responseText); } catch (_) { /* 空 */ }
+      if (xhr.status === 401) { boot(); return; }
+      if (xhr.status !== 200) { prog.classList.add("hidden"); done(d.message || "送れませんでした"); return; }
+      stop.remove();
+      label.textContent = "PC で取り込んでいます";
+      note.textContent = "";
+      const job = await waitJob(d.job.id, (j) => { if (j.percent != null) { pct.textContent = j.percent + "%"; bar.style.width = j.percent + "%"; } });
+      {
+        if (job.state === "done") { toast(now.checked ? "取り込んで、使うワールドにしました" : "取り込みました"); render(); }
+        else { prog.classList.add("hidden"); done(job.message || "取り込めませんでした"); }
+      }
+    };
+    xhr.open("POST", `/web/api/upload/${enc(s.name)}/world?filename=${enc(chosen.name)}&name=${enc(name.value.trim())}&activate=${now.checked ? 1 : 0}`);
+    xhr.setRequestHeader("X-MCSM", "1");
+    xhr.send(chosen);
+  });
+  return el("div", { class: "card col" }, el("h3", {}, "ワールドをアップロード"), zone,
+    el("div", { class: "row wrap", style: "align-items:flex-end" },
+      el("div", { style: "flex:1 1 240px;max-width:320px" }, el("label", { class: "f" }, "ワールドの名前(フォルダ名)"), name),
+      el("label", { class: "row", style: "min-height:40px" }, now, "上げたらすぐ使う"), go),
+    el("div", { class: "muted small" }, running ? "サーバーが動いているので、取り込みだけします。止めてから「使う」を押してください。" : "「すぐ使う」は、サーバーが停止中のときだけ選べます。"),
+    prog);
 }
 
 async function pluginsTab(body, s) {
@@ -645,7 +805,9 @@ async function createPage(main) {
       ver.replaceChildren(el("option", {}, "読み込み中…"));
       try {
         const d = await api("GET", `/catalog/${st.type}?snapshots=${snap.checked}`);
-        ver.replaceChildren(...d.versions.map((v) => el("option", { value: v.id }, v.id === "latest" ? "最新" : v.id + (v.stable ? "" : "(開発版)"))));
+        const bds = st.type === "bds", newest = bds ? (d.versions.find((v) => v.stable) || {}).id : null;
+        ver.replaceChildren(...d.versions.map((v) => el("option", { value: v.id }, v.id === "latest" ? "最新" : v.id + (v.id === newest ? "(最新)" : v.stable ? "" : bds ? "(プレビュー版)" : "(開発版)"))));
+        if (newest) ver.value = newest;
         if (st.type === "bds") ver.append(el("option", { value: "__custom__" }, "バージョン番号を入力…"));
         checkJava();
       } catch (x) { ver.replaceChildren(); e.textContent = x.message; }

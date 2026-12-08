@@ -175,6 +175,7 @@ class DiscordBridge:
             "account": x["account"],
             "account_name": acc["name"] if acc else "(消えたアカウント)",
             "role": acc["role"] if acc else "",
+            "at": x.get("at", 0),
         }
 
     def set_config(
@@ -553,7 +554,7 @@ class DiscordBridge:
         del self._codes[code]
         with self._lock:
             self.cfg["links"] = [x for x in self.cfg["links"] if x["discord_id"] != c["discord_id"]]
-            entry = {"discord_id": c["discord_id"], "discord_name": c["discord_name"], "account": account_id}
+            entry = {"discord_id": c["discord_id"], "discord_name": c["discord_name"], "account": account_id, "at": int(time.time())}
             self.cfg["links"].append(entry)
             self._save()
         return self._public_link(entry)

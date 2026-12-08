@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -575,20 +577,106 @@ def _bds_ver(url: str) -> str:
     return m.group(1) if m else ""
 
 
+BDS_WIKI_API = os.environ.get(
+    "MCSM_BDS_WIKI",
+    "https://minecraft.wiki/api.php?action=parse&page=Bedrock_Dedicated_Server_version_history&prop=wikitext&format=json",
+)
+_bds_hist_cache: dict = {"at": 0.0, "list": None, "busy": False}
+_bds_hist_lock = threading.Lock()
+
+
+def _bds_hist_file() -> Path:
+    from .paths import app_data_dir
+
+    return app_data_dir() / "cache" / "bds_versions.txt"
+
+
+def _bds_hist_fetch() -> None:
+    """Wiki から読み直して、覚えておく(裏で動かす。失敗しても何もしない)。"""
+    import time as _time
+
+    from . import bds_history as h
+
+    try:
+        d = _get_json(BDS_WIKI_API, f"MCSM (+https://github.com/sunaneko1223/MCSM) {USER_AGENT}")
+        text = ((d or {}).get("parse") or {}).get("wikitext", {}).get("*", "") if isinstance(d, dict) else ""
+        got = h.parse_wikitext(text) if isinstance(text, str) else []
+        if len(got) >= len(h.BUNDLED) // 2:  # 形が変わっていたら使わない
+            have = {x.version for x in got}
+            got += [x for x in h.BUNDLED if x.version not in have]  # Wiki から消えた古いものも残す
+            _bds_hist_cache.update(list=got)
+            try:
+                f = _bds_hist_file()
+                f.parent.mkdir(parents=True, exist_ok=True)
+                lines = [
+                    f"{x.version} {'p' if x.preview else 'r'} {x.date or '-'} {'w' if x.windows else ''}{'l' if x.linux else ''}"
+                    for x in got
+                ]
+                f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            except OSError:
+                pass
+    except Exception:
+        pass
+    finally:
+        _bds_hist_cache.update(at=_time.time(), busy=False)
+
+
+def bds_history(wait: bool = False) -> list:
+    """過去のバージョンの一覧。待たせないよう、すぐに答える(前に読んだもの → なければ同梱の一覧)。
+
+    Wiki(Minecraft Wiki)は1日に1回、裏で読み直す。次に一覧を開いたときから新しいものが出る。
+    """
+    import time as _time
+
+    from . import bds_history as h
+
+    with _bds_hist_lock:
+        if _bds_hist_cache["list"] is None:  # 起動して最初: 前に保存した一覧(新しければ)か、同梱の一覧
+            lst = list(h.BUNDLED)
+            try:
+                f = _bds_hist_file()
+                if f.is_file():
+                    saved = h.parse_data(f.read_text(encoding="utf-8"))
+                    if len(saved) >= len(lst):
+                        lst = saved
+                        _bds_hist_cache["at"] = f.stat().st_mtime
+            except OSError:
+                pass
+            _bds_hist_cache["list"] = lst
+        stale = _time.time() - _bds_hist_cache["at"] > 86400
+        start = stale and not _bds_hist_cache["busy"]
+        if start:
+            _bds_hist_cache["busy"] = True
+    if start:
+        if wait:
+            _bds_hist_fetch()
+        else:
+            threading.Thread(target=_bds_hist_fetch, name="bds-history", daemon=True).start()
+    return _bds_hist_cache["list"]
+
+
 def bds_versions(include_preview: bool) -> list[VersionEntry]:
-    """公式が出しているのは最新とプレビュー版だけ(古いものは番号を入れて指定する)。"""
-    links = _bds_links()
-    out = []
-    if include_preview:
-        v = _bds_ver(links.get(f"serverBedrockPreview{_bds_os()}", ""))
-        if v:
-            out.append(VersionEntry(v, False))
-    v = _bds_ver(links.get(f"serverBedrock{_bds_os()}", ""))
-    if v:
-        out.append(VersionEntry(v, True))
-    if not out:
+    """公式のダウンロード情報(最新・プレビュー版)と、過去のバージョンの一覧を合わせる。新しい順。"""
+    from .bds_history import vkey
+
+    out: dict[str, bool] = {}  # バージョン → 正式版か
+    try:
+        links = _bds_links()
+        for key, stable in ((f"serverBedrock{_bds_os()}", True), (f"serverBedrockPreview{_bds_os()}", False)):
+            v = _bds_ver(links.get(key, ""))
+            if v:
+                out[v] = stable
+    except SourceError:
+        links = None
+    win = os.name == "nt"
+    for x in bds_history():
+        if (x.windows if win else x.linux) and x.version not in out:
+            out[x.version] = not x.preview
+    if links is None and not out:
         raise SourceError("統合版公式サーバーのバージョンを読めませんでした。")
-    return out
+    items = [VersionEntry(v, st) for v, st in out.items() if st or include_preview]
+    items.sort(key=lambda e: vkey(e.id), reverse=True)
+    return items
 
 
 def bds_zip(version: str) -> JarInfo:
@@ -603,10 +691,16 @@ def bds_zip(version: str) -> JarInfo:
                 url = links[key]
     except SourceError:
         url = ""
-    if not url:  # 一覧にない(古い)バージョンは決まった形のアドレス
-        folder = "bin-win" if os.name == "nt" else "bin-linux"
+    if not url:  # 公式の情報にない(古い)バージョンは決まった形のアドレス(プレビュー版は別の場所)
+        from .bds_history import BUNDLED
+
+        cached = _bds_hist_cache["list"] or BUNDLED
+        preview = any(x.version == version and x.preview for x in cached)
+        folder = ("bin-win" if os.name == "nt" else "bin-linux") + ("-preview" if preview else "")
         url = f"{BDS_BIN}/{folder}/bedrock-server-{version}.zip"
     folder = "bin-win-preview" if os.name == "nt" else "bin-linux-preview"
+    if "-preview/" in url:
+        folder = "bin-win" if os.name == "nt" else "bin-linux"
     alt = f"{BDS_BIN}/{folder}/bedrock-server-{version}.zip"  # 一覧にない番号は、プレビュー版の場所にもあるかもしれない
     return JarInfo(
         url=url,

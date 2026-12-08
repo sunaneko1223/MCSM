@@ -1175,15 +1175,16 @@ class CreateWizard(QDialog):
             combo.blockSignals(True)
             combo.clear()
             dev = "(プレビュー版)" if st == "bds" else "(開発版)"
+            newest = next((v["id"] for v in d["versions"] if v["stable"]), None)  # 統合版: いちばん新しい正式版
             for n, v in enumerate(d["versions"]):
                 if v["id"] == "latest":
                     text = "最新(いつも新しいビルド)"
-                elif st == "bds" and v["stable"]:
+                elif st == "bds" and v["id"] == newest:
                     text = v["id"] + "(最新)"
                 else:
                     text = v["id"] + ("" if v["stable"] else dev)
                 combo.addItem(text, v["id"])
-                if st == "bds" and v["stable"]:
+                if st == "bds" and v["id"] == newest:
                     combo.setCurrentIndex(n)
             if st == "bds":
                 combo.addItem("バージョン番号を入力…", CUSTOM_VERSION)  # 古いバージョン(参加する人のマイクラに合わせる)

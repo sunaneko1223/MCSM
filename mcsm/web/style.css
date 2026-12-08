@@ -110,3 +110,18 @@ canvas { width: 100%; height: 180px; background: #0b0d10; border: 1px solid var(
   .head .acts { width: 100%; }
   .head .acts button { flex: 1; }
 }
+
+/* ---- アカウント・ワールドを送る ---- */
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; }
+.steps { margin: 0; padding-left: 20px; color: #cfd5df; font-size: 13px; }
+code { background: var(--line); border-radius: 4px; padding: 1px 6px; }
+.code-in { font-size: 17px; letter-spacing: 3px; }
+.linked { display: flex; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; flex-wrap: wrap; }
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: #5865f2; color: #fff; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.drop { border: 2px dashed var(--border); border-radius: 12px; padding: 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; }
+.drop.on { border-color: var(--accent); background: rgba(52,211,153,.06); }
+.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.uprog { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.prog { flex: 0 1 220px; display: flex; flex-direction: column; gap: 4px; }
+.list .item.wrap { flex-wrap: wrap; }

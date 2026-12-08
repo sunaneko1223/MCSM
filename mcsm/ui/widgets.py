@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 
-from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTranslator, Signal
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTranslator, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QPainter, QTextCharFormat, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -366,7 +365,7 @@ class _JpButtons(QTranslator):
     すべての出来事(描画・マウスの動き)が Python を通って重くなるので、翻訳の仕組みで渡す。
     """
 
-    def translate(self, context, source, disambiguation=None, n=-1):  # noqa: ARG002
+    def translate(self, context, source, disambiguation=None, n=-1):
         if context == "QPlatformTheme":
             return _JP_BUTTONS.get(source)
         return None
