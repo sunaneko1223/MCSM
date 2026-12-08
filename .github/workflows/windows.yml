@@ -1,0 +1,60 @@
+name: windows
+
+# main に push すると、Windows 用のインストーラー(MCSM-Setup-<バージョン>.exe)を作る。
+# mcsm/version.py のバージョンがまだ Releases にないときだけ、Release を作って載せる。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 部品を入れる
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[gui]" pyinstaller
+
+      - name: バージョン
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path mcsm/version.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          "VER=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "version $v"
+
+      - name: exe を作る(PyInstaller)
+        run: pyinstaller --noconfirm packaging/MCSM.spec
+
+      - name: インストーラーを作る(Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:Path += ";C:\Program Files (x86)\Inno Setup 6"
+          }
+          iscc /DMyVersion=$env:VER packaging\MCSM.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/MCSM-Setup-*.exe
+
+      - name: リリース(main で、まだ出していないバージョンのとき)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$env:VER" *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host "v$env:VER は出しずみ"; exit 0 }
+          gh release create "v$env:VER" "dist/MCSM-Setup-$env:VER.exe" --target $env:GITHUB_SHA --title "MCSM $env:VER" --notes "Windows 用のインストーラーです。ダウンロードして開いてください。"

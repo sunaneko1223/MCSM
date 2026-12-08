@@ -17,6 +17,13 @@ Windows で Minecraft のサーバーを作って、動かして、管理する�
 Android アプリは [MCSM-Android](https://github.com/sunaneko1223/MCSM-Android) で作っています。
 
 ## 使い方(Windows)
+1. [Releases](https://github.com/sunaneko1223/MCSM/releases/latest) から **`MCSM-Setup-<バージョン>.exe`** をダウンロードして開く
+   - 「Windows によって PC が保護されました」と出たら、**「詳細情報」→「実行」** で進めます(MCSM はコード署名をしていないため。中身はこのリポジトリから GitHub Actions で作っています)
+   - 最初の画面で「自分だけ」か「すべてのユーザー」かを選べます(ふつうは「自分だけ」。管理者の確認がいりません)
+2. スタートメニューかデスクトップの **MCSM** から起動
+3. 新しいバージョンが出ると知らせます。**アプリ設定 › MCSMについて › アップデート** から入れ替えられます
+
+### Python で動かす(MCSM.bat)
 1. Python 3.11 以上を入れる(python.org。インストール時に「Add python.exe to PATH」にチェック)
 2. このリポジトリをダウンロードして、**`MCSM.bat` をダブルクリック**
    - 初回は自動でセットアップします(数分)。2回目からはすぐ起動します
@@ -33,6 +40,7 @@ python -m mcsm.app          # コアがなければ裏で起動して接続し�
 ruff check .
 ```
 - 構成: コア(FastAPI、127.0.0.1 限定・トークン認証)と画面(PySide6)は別のプロセス
+- インストーラー: `pyinstaller packaging/MCSM.spec` → `iscc /DMyVersion=x.y.z packaging\MCSM.iss`(main に push すると `.github/workflows/windows.yml` が作って、新しいバージョンなら Releases に出します)
 
 ## ライセンス
 MIT License(`LICENSE` を参照)。Minecraft は Mojang Studios / Microsoft の商標です。このソフトは公式のものではありません。

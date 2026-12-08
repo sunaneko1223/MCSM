@@ -17,7 +17,7 @@ from ..version import __version__
 MOJANG_MANIFEST = os.environ.get("MCSM_MOJANG_MANIFEST", "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
 PAPER_API = os.environ.get("MCSM_PAPER_API", "https://fill.papermc.io/v3")
 # PaperMCは「ソフト名/版 (連絡先)」形式のUser-Agentを求めている
-USER_AGENT = f"MCSM/{__version__} (+https://github.com/mcsm-app/mcsm)"
+USER_AGENT = f"MCSM/{__version__} (+https://github.com/sunaneko1223/MCSM)"
 TIMEOUT = 30.0
 
 PURPUR_API = os.environ.get("MCSM_PURPUR_API", "https://api.purpurmc.org/v2/purpur")

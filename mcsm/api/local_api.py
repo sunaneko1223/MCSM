@@ -1012,6 +1012,46 @@ def create_app(
             await host.stop()
         return host.info()
 
+    # ---- MCSM そのもののアップデート ----
+    @app.get("/api/v1/app/update", dependencies=[r])
+    async def app_update(force: bool = False):
+        from ..core import selfupdate
+
+        try:
+            return await asyncio.to_thread(selfupdate.info, force)
+        except selfupdate.UpdateError as e:
+            raise ServiceError("update", str(e)) from e
+
+    @app.post("/api/v1/app/update/download", dependencies=[r])
+    async def app_update_download():
+        """インストーラーをダウンロードして確かめる。終わったら画面がコアごと終了して、インストーラーを動かす。"""
+        from ..core import selfupdate
+        from ..core.download import download as _dl
+        from ..core.paths import app_data_dir
+
+        lt = await asyncio.to_thread(selfupdate.latest)
+        if not lt["url"]:
+            raise ServiceError("update", "インストーラーが見つかりませんでした")
+        dest = app_data_dir() / "update" / f"MCSM-Setup-{lt['version']}.exe"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        job = service._new_job("", f"MCSM {lt['version']} をダウンロードします")
+
+        async def work():
+            await asyncio.to_thread(
+                _dl,
+                lt["url"],
+                dest,
+                allow_unverified=True,
+                progress=service._progress_cb(job, "ダウンロード", 0, 95),
+                cancel=job.cancel,
+                retries=2,
+            )
+            await asyncio.to_thread(selfupdate.check_file, dest, lt["size"], lt["sha256"])
+            service._report(job, "ダウンロードしました", 100)
+            job.result = {"path": str(dest), "command": selfupdate.installer_command(dest)}
+
+        return {"job": service._start_job(job, work())}
+
     # ---- 統合版公式のアップデート ----
     @app.get("/api/v1/servers/{name}/bds-update", dependencies=[r])
     async def bds_update_info(name: str, force: bool = False):

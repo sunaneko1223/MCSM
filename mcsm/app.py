@@ -67,6 +67,9 @@ def _listen_for_second(window) -> object:
 
 
 def main() -> int:
+    from .frozen import hold_mutex
+
+    hold_mutex()
     tray_start = "--tray" in sys.argv  # ログイン時の自動起動(設計書 17-4)。窓を出さずトレイで起動する
     starter = CoreStarter()
     starter.start()  # ① コアの起動を先に始める

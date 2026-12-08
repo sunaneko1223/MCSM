@@ -502,12 +502,35 @@ class AppSettingsPage(QWidget):
         return SetPanel(
             [
                 SetRow("バージョン", __version__),
+                self._update_row(),
                 SetRow("ライセンス", "MIT ライセンス(無料のオープンソース)"),
                 SetRow("サーバーソフトのロゴ", "各ロゴの権利は各プロジェクトにあります。", logos),
                 SetRow("非公式アプリ", "Mojang Studios・Microsoft とは関係ありません。"),
             ],
             top=top,
         )
+
+    # ---- MCSM そのもののアップデート ----
+    def _update_row(self) -> SetRow:
+        self.upd_btn = QPushButton("確認する")
+        self.upd_btn.setMinimumWidth(96)
+        self.upd_btn.clicked.connect(lambda: self.ctl.check_app_update(force=True, quiet=False))
+        self.upd_row = SetRow("アップデート", "新しいバージョンがあるかを確かめます。", self.upd_btn)
+        return self.upd_row
+
+    def set_app_update(self, d: dict) -> None:
+        """メイン画面が確かめた結果を出す。"""
+        if d.get("available"):
+            self.upd_row.desc.setText(f"新しいバージョン {d['latest']} があります(今は {d['current']})。")
+            self.upd_btn.setText("アップデートする" if d.get("installer") else "ダウンロードのページ")
+            self.upd_btn.setObjectName("Primary")
+        else:
+            self.upd_row.desc.setText(f"最新です({d.get('current', __version__)})。")
+            self.upd_btn.setText("確認する")
+            self.upd_btn.setObjectName("")
+        self.upd_btn.style().unpolish(self.upd_btn)
+        self.upd_btn.style().polish(self.upd_btn)
+        self.upd_row.desc.setVisible(True)
 
     def _show_logos(self) -> None:
         d = QDialog(self)

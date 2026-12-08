@@ -313,6 +313,86 @@ class MainWindow(QMainWindow):
             on_err=lambda e: (QMessageBox.warning(self, "Web版", str(e)), self.settings_page.set_web_enabled(not on)),
         )
 
+    # ---- MCSM そのもののアップデート ----
+    def check_app_update(self, force: bool = False, quiet: bool = True) -> None:
+        """起動したときと6時間ごとに確かめる。新しいバージョンがあれば1回だけ知らせる。"""
+
+        def got(d: dict) -> None:
+            self._app_update = d
+            self.settings_page.set_app_update(d)
+            if d.get("available"):
+                if not quiet:
+                    self.app_update()
+                elif getattr(self, "_app_update_told", "") != d["latest"]:
+                    self._app_update_told = d["latest"]
+                    self.notify("MCSM", f"新しいバージョン {d['latest']} があります。アプリ設定 › MCSMについて からアップデートできます。")
+            elif not quiet:
+                QMessageBox.information(self, "アップデート", f"最新です({d.get('current')})。")
+
+        def err(e) -> None:
+            if not quiet:
+                QMessageBox.warning(self, "アップデート", getattr(e, "message", str(e)))
+
+        self.call("GET", "/app/update" + ("?force=true" if force else ""), on=got, on_err=err)
+
+    def app_update(self) -> None:
+        d = getattr(self, "_app_update", {}) or {}
+        if not d.get("available"):
+            self.check_app_update(force=True, quiet=False)
+            return
+        if not d.get("installer"):  # MCSM.bat 版: ページを開くだけ
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl(d.get("page", "https://github.com/sunaneko1223/MCSM/releases/latest")))
+            return
+        running = self._running()
+        msg = (
+            f"MCSM {d['latest']} にアップデートします。\n\nダウンロードしたあと、"
+            + ("動いているサーバーを止めて、" if running else "")
+            + "MCSM をいったん終了して入れ替えます。終わると自動で起動し直します。"
+        )
+        if QMessageBox.question(self, "アップデート", msg) != QMessageBox.StandardButton.Yes:
+            return
+        from .job_dialog import run_job
+
+        def downloaded(job: dict) -> None:
+            res = job.get("result") or {}
+            if job.get("state") != "done" or not res.get("command"):
+                return
+            self._run_installer(res["command"], running)
+
+        self.call(
+            "POST",
+            "/app/update/download",
+            {},
+            on=lambda r: run_job(self, "MCSM のアップデート", r["job"], downloaded),
+            on_err=lambda e: QMessageBox.warning(self, "アップデート", getattr(e, "message", str(e))),
+        )
+
+    def _run_installer(self, command: list[str], stop: bool) -> None:
+        import subprocess
+
+        def go(_d=None) -> None:
+            flags = 0
+            if os.name == "nt":
+                flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(command, creationflags=flags, close_fds=True)
+            self._really_quit = True
+            self._cleanup()
+            if self.tray:
+                self.tray.hide()
+            self.close()
+            QApplication.quit()
+
+        self.call(
+            "POST",
+            "/core/shutdown",
+            {"stop_servers": stop},
+            on=go,
+            on_err=lambda e: QMessageBox.warning(self, "アップデート", "MCSM を終了できませんでした: " + getattr(e, "message", str(e))),
+        )
+
     def got_discord_config(self, cfg: dict) -> None:
         on = bool(cfg.get("enabled"))
         self._remote_on = {**getattr(self, "_remote_on", {}), "discord": on}
@@ -631,6 +711,11 @@ class MainWindow(QMainWindow):
             self.call("GET", "/ai/config", on=self._got_ai_config, on_err=lambda _e: None)
             self.call("GET", "/web/config", on=self.got_web_config, on_err=lambda _e: None)
             self.call("GET", "/discord", on=self.got_discord_config, on_err=lambda _e: None)
+            QTimer.singleShot(8000, self.check_app_update)  # 起動してしばらくしてから(起動を遅くしない)
+            self._upd_timer = QTimer(self)
+            self._upd_timer.setInterval(6 * 3600 * 1000)
+            self._upd_timer.timeout.connect(self.check_app_update)
+            self._upd_timer.start()
             self.call("GET", "/java/config", on=self.set_java_auto, on_err=lambda _e: None)
         elif t == "update":
             if ev.get("state") == "available":

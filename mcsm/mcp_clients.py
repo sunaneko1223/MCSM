@@ -39,12 +39,9 @@ class ClientError(Exception):
 
 def server_command(client: str) -> tuple[str, list[str]]:
     """AIアプリが起動するコマンド。標準入出力を使うので、pythonw ではなく python を使う。"""
-    exe = Path(sys.executable)
-    if exe.name.lower() == "pythonw.exe":
-        py = exe.with_name("python.exe")
-        if py.exists():
-            exe = py
-    return str(exe), ["-m", "mcsm.mcp_server", "--client", client]
+    from .frozen import mcp_command
+
+    return mcp_command(client)
 
 
 # ================= 場所 =================

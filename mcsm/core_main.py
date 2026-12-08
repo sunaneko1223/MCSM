@@ -41,6 +41,9 @@ def main() -> int:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    from .frozen import hold_mutex
+
+    hold_mutex()
     data = app_data_dir()
     logs = data / "logs"
     logs.mkdir(exist_ok=True)

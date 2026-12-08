@@ -1,0 +1,83 @@
+"""MCSM そのもののアップデート(GitHub Releases の最新のインストーラー)。
+
+インストーラー版(MCSM.exe)なら、ダウンロード → コアごと終了 → インストーラーを静かに動かす → 自動で起動し直す。
+MCSM.bat 版(Python で動かしているとき)は、Releases のページを開くだけ。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from pathlib import Path
+
+from ..version import __version__
+from . import sources
+from .bdsupdate import newer
+
+REPO = "sunaneko1223/MCSM"
+API = f"https://api.github.com/repos/{REPO}/releases/latest"
+PAGE = f"https://github.com/{REPO}/releases/latest"
+TTL = 6 * 3600
+_cache: tuple[float, dict] | None = None
+
+
+class UpdateError(Exception):
+    pass
+
+
+def latest(force: bool = False, fetch=None) -> dict:
+    """{"version", "url"(インストーラー), "size", "sha256", "page", "notes"}。6時間は覚えておく。"""
+    global _cache
+    if _cache and not force and time.time() - _cache[0] < TTL:
+        return _cache[1]
+    try:
+        d = (fetch or sources._get_json)(API)
+    except sources.SourceError as e:
+        raise UpdateError(str(e)) from e
+    ver = str(d.get("tag_name") or "").lstrip("v")
+    asset = next(
+        (a for a in d.get("assets") or [] if str(a.get("name", "")).lower().endswith(".exe") and "setup" in a["name"].lower()), None
+    )
+    digest = str((asset or {}).get("digest") or "")
+    out = {
+        "version": ver,
+        "url": (asset or {}).get("browser_download_url", ""),
+        "size": int((asset or {}).get("size") or 0),
+        "sha256": digest.split(":", 1)[1] if digest.startswith("sha256:") else "",
+        "page": d.get("html_url") or PAGE,
+        "notes": str(d.get("body") or "")[:2000],
+    }
+    _cache = (time.time(), out)
+    return out
+
+
+def info(force: bool = False, frozen: bool | None = None, fetch=None) -> dict:
+    from ..frozen import is_frozen
+
+    lt = latest(force, fetch)
+    fz = is_frozen() if frozen is None else frozen
+    return {
+        "current": __version__,
+        "latest": lt["version"],
+        "available": bool(lt["version"]) and newer(lt["version"], __version__),
+        "installer": fz and bool(lt["url"]),  # アプリの中から入れられる(インストーラー版だけ)
+        "page": lt["page"],
+        "notes": lt["notes"],
+    }
+
+
+def check_file(path: Path, size: int, sha256: str) -> None:
+    if size and path.stat().st_size != size:
+        raise UpdateError("ダウンロードしたインストーラーの大きさが合いません。時間をおいて試してください。")
+    if sha256:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != sha256.lower():
+            raise UpdateError("ダウンロードしたインストーラーが壊れています(SHA-256 が合いません)。")
+
+
+def installer_command(path: Path) -> list[str]:
+    """静かに入れて、終わったら MCSM を起動し直す(MCSM.iss の [Run] の WizardSilent)。前の MCSM が終わるまで少し待つ。"""
+    return ["cmd", "/c", 'ping -n 4 127.0.0.1 >nul & "' + str(path) + '" /SILENT /SUPPRESSMSGBOXES /NORESTART']

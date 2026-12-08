@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -58,19 +57,15 @@ def healthy(info: CoreInfo, timeout: float = 1.0) -> bool:
 
 def launch_core() -> None:
     """GUIとは独立したプロセスとしてコアを起動する(GUIを閉じてもコアは残る)。"""
+    from .frozen import core_command
+
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    exe = sys.executable
     if os.name == "nt":
-        # 窓のないpythonw.exeで起動する(python.exe + DETACHED_PROCESS だと、venvの起動ランチャーが
-        # 空のコンソール窓を作ってしまう)。DETACHEDは使わず、新しいプロセスグループで独立させる
-        pyw = Path(exe).with_name("pythonw.exe")
-        if pyw.exists():
-            exe = str(pyw)
+        # 窓のない pythonw.exe(インストーラー版は MCSM.exe)で起動する。DETACHED は使わず、新しいプロセスグループで独立させる
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True
-    # 読み込みの失敗も logs/core-error.log に残るよう、crashlog 経由で起動する
-    subprocess.Popen([exe, "-m", "mcsm.crashlog", "mcsm.core_main", "core"], **kwargs)
+    subprocess.Popen(core_command(), **kwargs)
 
 
 class CoreStarter:

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -49,7 +48,11 @@ def supported() -> bool:
 
 def command_line(executable: str | None = None) -> str:
     """登録するコマンド。窓のない pythonw.exe で、トレイにしまって起動する。"""
-    exe = Path(executable or sys.executable)
+    from .frozen import gui_command, is_frozen
+
+    if executable is None or is_frozen():
+        return " ".join(f'"{a}"' if i == 0 else a for i, a in enumerate(gui_command("--tray")))
+    exe = Path(executable)
     pyw = exe.with_name("pythonw.exe")
     if pyw.exists():
         exe = pyw
