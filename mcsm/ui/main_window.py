@@ -347,8 +347,13 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl(d.get("page", "https://github.com/sunaneko1223/MCSM/releases/latest")))
             return
         running = self._running()
+        notes = (d.get("notes") or "").split("\n---")[0].strip()
+        if len(notes) > 600:
+            notes = notes[:600] + "…"
         msg = (
-            f"MCSM {d['latest']} にアップデートします。\n\nダウンロードしたあと、"
+            f"MCSM {d['latest']} にアップデートします。\n\n"
+            + (f"更新内容:\n{notes}\n\n" if notes else "")
+            + "ダウンロードしたあと、"
             + ("動いているサーバーを止めて、" if running else "")
             + "MCSM をいったん終了して入れ替えます。終わると自動で起動し直します。"
         )

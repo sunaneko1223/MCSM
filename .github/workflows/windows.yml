@@ -57,4 +57,7 @@ jobs:
         run: |
           gh release view "v$env:VER" *> $null
           if ($LASTEXITCODE -eq 0) { Write-Host "v$env:VER は出しずみ"; exit 0 }
-          gh release create "v$env:VER" "dist/MCSM-Setup-$env:VER.exe" --target $env:GITHUB_SHA --title "MCSM $env:VER" --notes "Windows 用のインストーラーです。ダウンロードして開いてください。"
+          # 説明は CHANGELOG.md の「## <バージョン>」の部分
+          python -c "import re,sys;s=open('CHANGELOG.md',encoding='utf-8').read();v=sys.argv[1];m=re.search(r'^## '+re.escape(v)+r'[ \t]*\n(.*?)(?=^## |\Z)',s,re.S|re.M);open('notes.md','w',encoding='utf-8').write((m.group(1).strip() if m else '')+chr(10))" $env:VER
+          Add-Content notes.md "`n---`nWindows 用のインストーラー(MCSM-Setup-$env:VER.exe)をダウンロードして開いてください。「PC が保護されました」と出たら「詳細情報」→「実行」で進めます。"
+          gh release create "v$env:VER" "dist/MCSM-Setup-$env:VER.exe" --target $env:GITHUB_SHA --title "MCSM $env:VER" --notes-file notes.md
