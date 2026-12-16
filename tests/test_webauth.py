@@ -233,3 +233,9 @@ def test_set_password_logs_out_devices(tmp_path) -> None:
     assert a.session(tok) is not None
     a.set_password(p["account"], "another-pass")
     assert a.session(tok) is None
+
+
+def test_ban_counts_each_device_once(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    _, aid = _friend(a, hw="hw1")
+    assert a.ban_account(aid, ip_ban=False, discord_ids=[])["device_count"] == 1

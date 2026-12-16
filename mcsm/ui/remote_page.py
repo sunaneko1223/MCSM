@@ -170,7 +170,9 @@ class RemotePage(QWidget):
         from .discord_tab import DiscordTab
 
         self.discord_tab = DiscordTab(ctl)
-        self.account_tab = QWidget()  # アカウントタブ(あとで作る)
+        from .account_tab import AccountTab
+
+        self.account_tab = AccountTab(ctl)
         for w in (self.ai_tab, self.web_tab, self.android_tab, self.discord_tab, self.account_tab):
             self.stack.addWidget(w)
         v.addWidget(self.stack, 1)
@@ -191,7 +193,7 @@ class RemotePage(QWidget):
             self.android_tab.load()
         elif i == 3:
             self.discord_tab.load()
-        elif i == 4 and hasattr(self.account_tab, "load"):
+        elif i == 4:
             self.account_tab.load()
 
     def showEvent(self, e) -> None:

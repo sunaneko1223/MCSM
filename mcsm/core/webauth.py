@@ -556,7 +556,7 @@ class WebAuth:
         return {
             "id": b["id"],
             "name": b["name"],
-            "device_count": len(b["devices"]) + len(b["hw"]),
+            "device_count": len(b["devices"]),
             "ips": b["ips"],
             "discord": b["discord"],
             "at": b["at"],

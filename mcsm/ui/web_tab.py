@@ -124,10 +124,36 @@ class RoleServersBox(QWidget):
         return role, [s for s, cb in self.boxes.items() if cb.isChecked()]
 
 
-class WebApproveDialog(QDialog):
-    """新しいアカウント・端末の許可(確認コードを見比べてもらう)。"""
+def ask_role(parent: QWidget, title: str, servers: list[str], role: str = "viewer", chosen=None) -> tuple[str, list[str] | str] | None:
+    """役割とサーバーを選ぶダイアログ。閉じたら None。"""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setMinimumWidth(600)
+    v = QVBoxLayout(dlg)
+    v.setContentsMargins(24, 20, 24, 20)
+    head = QLabel(title)
+    head.setObjectName("H2")
+    head.setTextFormat(Qt.TextFormat.PlainText)
+    v.addWidget(head)
+    box = RoleServersBox(servers, role, chosen if chosen is not None else [])
+    v.addWidget(box)
+    r = QHBoxLayout()
+    r.addStretch(1)
+    c = QPushButton("キャンセル")
+    c.clicked.connect(dlg.reject)
+    ok = QPushButton("保存")
+    ok.setObjectName("Primary")
+    ok.clicked.connect(dlg.accept)
+    r.addWidget(c)
+    r.addWidget(ok)
+    v.addLayout(r)
+    return box.value() if dlg.exec() == QDialog.DialogCode.Accepted else None
 
-    def __init__(self, parent: QWidget, p: dict, servers: list[str]) -> None:
+
+class WebApproveDialog(QDialog):
+    """新しいアカウント・端末の許可(確認コードを見比べてもらう)。権限は許可のあとで別に聞く。"""
+
+    def __init__(self, parent: QWidget, p: dict) -> None:
         super().__init__(parent)
         account = p.get("kind") == "account"
         self.setWindowTitle("新しいアカウント" if account else "新しい端末")
@@ -145,18 +171,15 @@ class WebApproveDialog(QDialog):
         ):  # fmt: skip
             g.addWidget(_lb(k, "Muted"), i, 0)
             x = _lb(str(val))
+            x.setTextFormat(Qt.TextFormat.PlainText)
             if k == "確認コード":
                 x.setStyleSheet("font-size:18pt;font-weight:bold;letter-spacing:4px")
             g.addWidget(x, i, 1)
         v.addLayout(g)
-        self.rs: RoleServersBox | None = None
-        if account:
-            self.rs = RoleServersBox(servers)
-            v.addWidget(self.rs)
         v.addWidget(
             _lb(
                 "相手の画面にも同じ確認コードが出ています。同じなら許可してください。心当たりがなければ拒否してください。"
-                + ("役割とサーバーはあとで「編集」で変えられます。" if account else ""),
+                + ("許可すると、次に役割とサーバーを選べます。" if account else ""),
                 "Muted",
             )
         )
@@ -170,12 +193,6 @@ class WebApproveDialog(QDialog):
         row.addWidget(no)
         row.addWidget(ok)
         v.addLayout(row)
-
-    def value(self) -> dict:
-        if self.rs is None:
-            return {}
-        role, servers = self.rs.value()
-        return {"role": role, "servers": servers}
 
 
 class WebTab(QScrollArea):
