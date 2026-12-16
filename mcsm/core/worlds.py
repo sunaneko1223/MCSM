@@ -25,6 +25,9 @@ def is_world(p: Path) -> bool:
 
 def world_folders(server_dir: Path, name: str) -> list[Path]:
     """そのワールドに属するフォルダ(本体+Paper旧形式のネザー/エンド)。"""
+    # 「.」「..」やパスが来ても、サーバーのフォルダ直下のフォルダ以外は返さない(消す処理もここを通る)
+    if not name or name in (".", "..") or any(c in name for c in "/\\:"):
+        return []
     base = server_dir / name
     out = [base] if base.is_dir() else []
     for s in SUFFIXES:

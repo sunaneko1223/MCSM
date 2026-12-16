@@ -43,6 +43,9 @@ def download(
     if not sha1 and not sha256 and not sha512 and not md5 and not allow_unverified:
         # 未検証のファイルは使わない(例外: ミラーサイトのように、利用者が確認したうえで選んだもの)
         raise DownloadError("検証用のチェックサムがありません")
+    if not str(url).lower().startswith("https://"):
+        # 途中で書き換えられないよう、ダウンロードは https だけ
+        raise DownloadError("https 以外のダウンロード元は使えません")
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
@@ -80,6 +83,8 @@ def _fetch(url, part: Path, sha1, sha256, sha512, progress, cancel, md5=None, us
     ):
         if r.status_code >= 400:
             raise DownloadError(f"ダウンロード元がエラーを返しました(HTTP {r.status_code})。")
+        if r.url.scheme != "https" or any(h.url.scheme != "https" for h in r.history):  # https から http へ転送されたもの
+            raise DownloadError("https 以外のダウンロード元には転送できません")
         total = int(r.headers.get("content-length") or 0) or None
         done = 0
         with open(part, "wb") as f:

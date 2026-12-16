@@ -24,12 +24,23 @@ from .core.paths import app_data_dir
 from .services.server_service import ServerService
 
 
-def _free_port() -> int:
+def _bind_local() -> socket.socket:
+    # 先に自分で待ち受けておく(ポートを調べて閉じてから使うと、そのすきにほかのプログラムに取られ、
+    # 画面がそちらへトークンを送ってしまうため)
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+    return s
+
+
+def _lock_dirs(service: ServerService, data, log) -> None:
+    from .core.paths import lock_private_dir
+
+    for d in (service.servers_root, service.java_root, service.backups_root):
+        try:
+            if not lock_private_dir(d, data):
+                log.warning("フォルダをほかのユーザーから守る設定ができませんでした: %s", d)
+        except Exception:
+            log.exception("フォルダの権限の設定に失敗しました: %s", d)
 
 
 OS_STOP_TIMEOUT = 60.0  # PCの終了時に待つ上限(秒)
@@ -66,11 +77,13 @@ def main() -> int:
             time.sleep(0.3)
 
     token = secrets.token_urlsafe(32)
-    port = _free_port()
+    sock = _bind_local()
+    port = sock.getsockname()[1]
     info_path = data / "core.json"
     server_ref: dict = {}
 
     service = ServerService(data / "servers.json")
+    threading.Thread(target=_lock_dirs, args=(service, data, log), daemon=True).start()
 
     def request_exit() -> None:
         server_ref["s"].should_exit = True
@@ -106,7 +119,7 @@ def main() -> int:
     os.replace(tmp, info_path)
     log.info("コアを起動しました port=%s", port)
     try:
-        server.run()
+        server.run(sockets=[sock])
     finally:
         info_path.unlink(missing_ok=True)
         lock.release()

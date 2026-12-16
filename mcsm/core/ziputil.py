@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import threading
 import zipfile
@@ -39,7 +40,8 @@ def safe_members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     for i in infos:
         name = i.filename.replace("\\", "/")
         p = PurePosixPath(name)
-        if name.startswith("/") or (len(name) > 1 and name[1] == ":") or ".." in p.parts:
+        # 「:」はドライブ名と NTFS の代替ストリーム(a.txt:x)を防ぐ
+        if name.startswith("/") or ":" in name or ".." in p.parts:
             raise ZipError(f"zipの中に危険なパスがあります: {i.filename}")
         mode = (i.external_attr >> 16) & 0xFFFF
         if stat.S_ISLNK(mode):
@@ -79,6 +81,8 @@ def extract(
         total = sum(i.file_size for i, _ in chosen) or 1
         done = 0
         dest.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(dest).free < total:
+            raise ZipError("展開する先のドライブの空きが足りません")
         root = dest.resolve()
         for i, rel in chosen:
             _check_cancel(cancel)

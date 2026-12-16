@@ -30,8 +30,21 @@ HELPER_PS1 = r"""param([string]$Req, [string]$Res)
 $ErrorActionPreference = 'Stop'
 $r = $null
 function Test-Java([string]$p) { return (Split-Path -Leaf $p) -in @('java.exe', 'javaw.exe') }
+# 確認なしで許可を作れるのは、署名のある本物の Java だけ(名前を java.exe に変えたほかのプログラムを通さない)
+# 署名した会社も確かめる(ほかの会社が署名したプログラムの名前を変えただけのものを通さない)
+$JavaVendors = 'O="?(Oracle America|Eclipse\.org Foundation|Microsoft Corporation|Azul Systems|Amazon\.com Services|' +
+  'BellSoft|Red Hat|International Business Machines|SAP SE)'
+function Test-SignedJava([string]$p) {
+  if (-not (Test-Java $p)) { return $false }
+  $sig = Get-AuthenticodeSignature -LiteralPath $p
+  # 元のファイル名は署名の中に入っているので、名前を変えただけのほかのプログラム(同じ会社のもの)も見分けられる
+  $orig = [string](Get-Item -LiteralPath $p).VersionInfo.OriginalFilename
+  $vendorOk = [string]$sig.SignerCertificate.Subject -match $JavaVendors
+  return ($sig.Status -eq 'Valid') -and $vendorOk -and ($orig -in @('java.exe', 'javaw.exe'))
+}
 function Remove-Mine([string]$s) {
-  Get-NetFirewallRule -Group 'MCSM' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName.StartsWith($s) } | Remove-NetFirewallRule
+  Get-NetFirewallRule -Group 'MCSM' -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -in @(($s + 'TCP)'), ($s + 'UDP)')) } | Remove-NetFirewallRule
 }
 try {
   $r = Get-Content -Raw -Encoding UTF8 -LiteralPath $Req | ConvertFrom-Json
@@ -40,7 +53,9 @@ try {
     switch ([string]$o.op) {
       'set' {
         $p = [string]$o.program
-        if (-not (Test-Path -LiteralPath $p -PathType Leaf) -or -not (Test-Java $p)) { throw 'Java ではないプログラムは許可しません' }
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf) -or -not (Test-SignedJava $p)) {
+          throw '署名のある Java ではないので、確認なしでは許可しません(PC の画面から管理者の確認つきで設定してください)'
+        }
         Remove-Mine $s
         foreach ($proto in @('TCP', 'UDP')) {
           $ports = @(@($o.($proto.ToLower())) | ForEach-Object { [int]$_ } | Where-Object { $_ -ge 1 -and $_ -le 65535 })
@@ -128,7 +143,19 @@ def install_script(work_dir: Path, user: str, ops: list[dict]) -> str:
             [
                 "$ErrorActionPreference='Stop'",
                 "try {",
-                "  $dir = Join-Path $env:ProgramData 'MCSM\\fwhelper'",
+                # 親のフォルダ(ProgramData\MCSM)をほかのユーザーが先に作っていても、乗っ取られないようにする:
+                # リンク(ジャンクション)なら止める。持ち主を管理者にして、管理者と SYSTEM だけが書けるようにする
+                "  $parent = Join-Path $env:ProgramData 'MCSM'",
+                "  $dir = Join-Path $parent 'fwhelper'",
+                "  foreach ($d in @($parent, $dir)) {",
+                "    if ((Test-Path -LiteralPath $d) -and ((Get-Item -LiteralPath $d -Force).Attributes -band"
+                " [IO.FileAttributes]::ReparsePoint)) { throw 'link' }",
+                "  }",
+                "  New-Item -ItemType Directory -Force -Path $parent | Out-Null",
+                "  icacls $parent /setowner '*S-1-5-32-544' /T /C /Q | Out-Null",
+                "  icacls $parent /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'"
+                " '*S-1-5-32-545:(OI)(CI)RX' /T /C /Q | Out-Null",
+                "  if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }",
                 "  New-Item -ItemType Directory -Force -Path $dir | Out-Null",
                 # 管理者と SYSTEM だけが書ける(ふつうのユーザー・アプリは読むだけ)
                 "  icacls $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'"
@@ -264,13 +291,13 @@ def _fake_apply(ops: list[dict]) -> None:
         f.write(json.dumps(ops, ensure_ascii=False) + "\n")
     for o in ops:
         if o["op"] == "set":
-            mine = [m for m in mine if not m["name"].startswith(firewall.prefix(o["server"]))]
+            mine = [m for m in mine if m["name"] not in (firewall.rule_name(o["server"], "TCP"), firewall.rule_name(o["server"], "UDP"))]
             for proto in ("TCP", "UDP"):
                 ports = o.get(proto.lower()) or []
                 if ports:
                     mine.append(
                         {
-                            "name": firewall.prefix(o["server"]) + proto + ")",
+                            "name": firewall.rule_name(o["server"], proto),
                             "enabled": "True",
                             "program": o["program"],
                             "protocol": proto,
@@ -278,7 +305,7 @@ def _fake_apply(ops: list[dict]) -> None:
                         }
                     )
         elif o["op"] == "remove":
-            mine = [m for m in mine if not m["name"].startswith(firewall.prefix(o["server"]))]
+            mine = [m for m in mine if m["name"] not in (firewall.rule_name(o["server"], "TCP"), firewall.rule_name(o["server"], "UDP"))]
         elif o["op"] == "disable":
             other = [x for x in other if x.get("id") not in o["ids"]]
         elif o["op"] == "remove_all":

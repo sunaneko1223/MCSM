@@ -7,6 +7,7 @@ MCSM.bat 版(Python で動かしているとき)は、Releases のページを�
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from .bdsupdate import newer
 REPO = "sunaneko1223/MCSM"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 PAGE = f"https://github.com/{REPO}/releases/latest"
+DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
+_VERSION = re.compile(r"^\d+(\.\d+){1,3}$")
 TTL = 6 * 3600
 _cache: tuple[float, dict] | None = None
 
@@ -35,13 +38,18 @@ def latest(force: bool = False, fetch=None) -> dict:
     except sources.SourceError as e:
         raise UpdateError(str(e)) from e
     ver = str(d.get("tag_name") or "").lstrip("v")
+    if not _VERSION.match(ver):
+        ver = ""  # 変な名前のタグ(ファイル名に使うので、パスになるものは入れない)
     asset = next(
         (a for a in d.get("assets") or [] if str(a.get("name", "")).lower().endswith(".exe") and "setup" in a["name"].lower()), None
     )
     digest = str((asset or {}).get("digest") or "")
+    url = str((asset or {}).get("browser_download_url") or "")
+    if not ver or not url.startswith(DOWNLOAD_PREFIX):
+        url = ""  # 自分のリポジトリの Releases 以外からは入れない
     out = {
         "version": ver,
-        "url": (asset or {}).get("browser_download_url", ""),
+        "url": url,
         "size": int((asset or {}).get("size") or 0),
         "sha256": digest.split(":", 1)[1] if digest.startswith("sha256:") else "",
         "page": d.get("html_url") or PAGE,

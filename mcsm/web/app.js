@@ -281,7 +281,12 @@ async function accountPage(main) {
     const go = async () => {
       if (!code.value.trim()) return;
       e.textContent = "";
-      try { d = await me("POST", "/discord", { code: code.value }); toast("つなぎました"); draw(); } catch (x) { e.textContent = x.message; }
+      try { d = await me("POST", "/discord", { code: code.value }); toast("つなぎました"); draw(); } catch (x) {
+        // つなぐ前に、相手の Discord の名前を見て確かめてもらう(人のコードを貼らされていないか)
+        if (x.data && x.data.error === "confirm" && confirm(x.message)) {
+          try { d = await me("POST", "/discord", { code: code.value, confirm: true }); toast("つなぎました"); draw(); } catch (y) { e.textContent = y.message; }
+        } else if (!(x.data && x.data.error === "confirm")) e.textContent = x.message;
+      }
     };
     code.addEventListener("keydown", (ev) => ev.key === "Enter" && go());
     box.replaceChildren(head,

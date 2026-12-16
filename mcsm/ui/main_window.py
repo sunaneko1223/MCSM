@@ -487,7 +487,7 @@ class MainWindow(QMainWindow):
             res = job.get("result") or {}
             if job.get("state") != "done" or not res.get("command"):
                 return
-            self._run_installer(res["command"], running)
+            self._run_installer(res["command"], running, res.get("sha256", ""), int(res.get("size") or 0))
 
         self.call(
             "POST",
@@ -497,8 +497,20 @@ class MainWindow(QMainWindow):
             on_err=lambda e: QMessageBox.warning(self, "アップデート", getattr(e, "message", str(e))),
         )
 
-    def _run_installer(self, command: list[str], stop: bool) -> None:
+    def _run_installer(self, command: list[str], stop: bool, sha256: str = "", size: int = 0) -> None:
         import subprocess
+        from pathlib import Path
+
+        from ..core import selfupdate
+
+        # 動かす直前にもう一度確かめる(ダウンロードしてから差し替えられていないか)
+        try:
+            if not sha256:
+                raise selfupdate.UpdateError("インストーラーを確かめる情報がありません")
+            selfupdate.check_file(Path(command[0]), size, sha256)
+        except (selfupdate.UpdateError, OSError) as e:
+            QMessageBox.warning(self, "アップデート", str(e))
+            return
 
         def go(_d=None) -> None:
             flags = 0

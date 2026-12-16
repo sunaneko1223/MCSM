@@ -164,6 +164,7 @@ class Server:
                     f"「{tool.label}」は許可されていません。"
                     "MCSMの「API & Remote > AI連携 > AIにできること」で利用者が許可した操作だけ実行できます。"
                 )
+            self.perms = cfg.get("perms", {})  # ツールの中で、ほかの許可も見るため(スケジュールのコマンドなど)
             for k in tool.required:
                 if args.get(k) in (None, ""):
                     raise ToolError(f"{k} を指定してください")
@@ -330,11 +331,20 @@ def t_command(s: Server, a: dict) -> str:
     return f"コマンドを送りました: /{cmd}\n結果は get_console_log で確認できます。"
 
 
+# AI に変えさせない項目(リモート操作の入口・パスワード・ワールドの場所)
+_LOCKED_PROPS = ("rcon.", "enable-rcon", "management-server", "level-name", "query.")
+
+
 def t_set_props(s: Server, a: dict) -> str:
     changes = a.get("changes")
     if not isinstance(changes, dict) or not changes:
         raise ToolError("changes に {項目名: 値} を指定してください")
-    changes = {str(k): str(v) for k, v in changes.items()}
+    changes = {str(k).strip(): str(v) for k, v in changes.items()}
+    locked = [k for k in changes if k.lower().startswith(_LOCKED_PROPS)]
+    if locked:
+        raise ToolError(f"{', '.join(locked)} は AI からは変えられません。MCSM の画面で変えてもらってください。")
+    if any("\n" in v or "\r" in v for v in changes.values()):
+        raise ToolError("値は1行で指定してください")
     cur = s.core.call("GET", f"/servers/{_q(a['server'])}/settings")
     s.core.call("POST", f"/servers/{_q(a['server'])}/properties", {"changes": changes, "fingerprint": cur.get("fingerprint")})
     msg = "server.properties を変更しました: " + ", ".join(f"{k}={v}" for k, v in changes.items())
@@ -492,6 +502,11 @@ def t_player(s: Server, a: dict) -> str:
 
 # ---------- プラグイン・Mod・アドオン ----------
 def t_install_plugin(s: Server, a: dict) -> str:
+    # 入れたものはサーバーの起動と同じ権限で動くので、利用者に確かめてもらう
+    s.confirm(
+        "プラグイン・Mod を入れる",
+        f"「{a['server']}」に {a['source']} の {a['id']} を入れます。入れたものはサーバーを起動すると動きます。",
+    )
     t = {"source": str(a["source"]), "id": str(a["id"])}
     if a.get("version"):
         t["version"] = str(a["version"])
@@ -554,6 +569,10 @@ def _days(v) -> list[int]:
 
 
 def t_add_schedule(s: Server, a: dict) -> str:
+    if str(a["action"]) == "command" and not getattr(s, "perms", {}).get("command"):
+        raise ToolError("コマンドのスケジュールを作るには「コマンド送信」の許可が要ります。")
+    if "\n" in str(a.get("command") or "") or "\r" in str(a.get("command") or ""):
+        raise ToolError("コマンドは1行で送ってください")
     body = {
         "kind": str(a["action"]),
         "time": str(a["time"]),

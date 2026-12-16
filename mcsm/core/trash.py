@@ -39,12 +39,17 @@ def send_to_trash(path: Path) -> None:
 
     FO_DELETE = 3
     FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 0x4, 0x10, 0x40, 0x400
+    # ごみ箱に入りきらないときに、黙って完全に消されないようにする(Windows が確認を出し、「いいえ」なら中止)
+    FOF_WANTNUKEWARNING = 0x4000
+    ERROR_CANCELLED = 1223
     op = SHFILEOPSTRUCTW()
     op.wFunc = FO_DELETE
     op.pFrom = str(path) + "\0"  # 二重のヌル終端が必要
-    op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI
+    op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_WANTNUKEWARNING
     rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if rc != 0 or op.fAnyOperationsAborted:
+        if path.exists() and op.fAnyOperationsAborted and rc in (0, ERROR_CANCELLED):
+            raise TrashUnavailable("ごみ箱に入りきらないため、移すのをやめました")
         if path.exists():
             raise InUse(f"ごみ箱に移せませんでした(コード {rc})。ファイルを使っているプログラムを閉じてください。")
 
