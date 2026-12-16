@@ -344,6 +344,15 @@ class WebAccountBody(BaseModel):
     servers: list[str] | str
 
 
+class WebOwnerBody(BaseModel):
+    name: str
+    password: str
+
+
+class WebPasswordBody(BaseModel):
+    password: str
+
+
 class PackToggleBody(BaseModel):
     kind: str
     folder: str
@@ -1293,6 +1302,21 @@ def create_app(
     @app.delete("/api/v1/web/accounts/{aid}", dependencies=[r])
     async def web_account_delete(aid: str):
         webauth.delete_account(aid)
+        return {"ok": True}
+
+    # オーナーの操作は PC からだけ(web_api の RULES には入れない)
+    @app.post("/api/v1/web/owner", dependencies=[r])
+    async def web_owner_create(body: WebOwnerBody):
+        return {"ok": True, "account": webauth.create_owner(body.name, body.password)}
+
+    @app.post("/api/v1/web/owner/{aid}", dependencies=[r])
+    async def web_owner_make(aid: str):
+        webauth.make_owner(aid)
+        return {"ok": True}
+
+    @app.put("/api/v1/web/accounts/{aid}/password", dependencies=[r])
+    async def web_account_password(aid: str, body: WebPasswordBody):
+        webauth.set_password(aid, body.password)
         return {"ok": True}
 
     @app.delete("/api/v1/web/devices/{did}", dependencies=[r])

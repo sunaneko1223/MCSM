@@ -86,3 +86,76 @@ def test_device_label_app_and_browser() -> None:
     assert webauth.device_label("MCSM-Android") == "MCSMアプリ"
     assert webauth.device_label("MCSM-Android/0.3.3 (Pixel 8)") == "MCSMアプリ(Pixel 8)"
     assert webauth.device_label("Mozilla/5.0 (Linux; Android 14) Chrome/120") == "Android・Chrome"
+
+
+def test_create_owner_and_protect(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    o = a.create_owner("owner1", "correct-horse")
+    assert o["owner"] and o["role"] == "admin" and o["servers"] == "*"
+    with pytest.raises(AuthError) as e:
+        a.create_owner("owner2", "correct-horse")
+    assert e.value.code == "owner_exists"
+    tok, p = a.login("owner1", "correct-horse", None, "ua", "192.168.1.9")
+    assert p is not None and p["kind"] == "device"  # オーナーでも新しい端末は PC で許可
+
+
+def test_owner_cannot_be_deleted_or_changed(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    oid = a.create_owner("owner1", "correct-horse")["id"]
+    for call in (lambda: a.delete_account(oid), lambda: a.update_account(oid, "viewer", [])):
+        with pytest.raises(AuthError) as e:
+            call()
+        assert e.value.code == "owner"
+
+
+def test_make_owner_only_admin(auth) -> None:
+    a, _ = auth
+    aid = a.overview()["accounts"][0]["id"]
+    a.make_owner(aid)
+    assert a.owner_id() == aid
+    assert a.overview()["accounts"][0]["owner"] is True
+
+
+def test_make_owner_refuses_non_admin(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    _, p = a.signup(a.create_invite(), "friend", "correct-horse", "ua", "192.168.1.3")
+    a.decide(p["id"], True)
+    with pytest.raises(AuthError) as e:
+        a.make_owner(p["account"])
+    assert e.value.code == "not_admin"
+
+
+def test_set_password(auth) -> None:
+    a, _ = auth
+    aid = a.overview()["accounts"][0]["id"]
+    with pytest.raises(AuthError):
+        a.set_password(aid, "short")
+    a.set_password(aid, "new-password-1")
+    a.login("admin", "new-password-1", None, "ua", "192.168.1.2")
+
+
+def test_approve_without_role_is_viewer_no_servers(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    _, p = a.signup(a.create_invite(), "friend", "correct-horse", "ua", "192.168.1.3")
+    assert p["account"]
+    a.decide(p["id"], True)
+    acc = a.overview()["accounts"][0]
+    assert acc["role"] == "viewer" and acc["servers"] == []
+
+
+def test_overview_lists_devices_per_account(auth) -> None:
+    a, _ = auth
+    acc = a.overview()["accounts"][0]
+    assert len(acc["device_list"]) == 1 and acc["device_list"][0]["ip"] == "192.168.1.2"
+
+
+def test_old_file_loads_without_new_keys(tmp_path) -> None:
+    (tmp_path / "accounts.json").write_text(
+        '{"config": {}, "accounts": [], "devices": [], "invites": [], "pending": []}', encoding="utf-8"
+    )
+    a = WebAuth(tmp_path)
+    assert a.owner_id() is None and a.overview()["accounts"] == []
+
+
+def test_device_label_strips_markup_from_model() -> None:
+    assert webauth.device_label("MCSM-Android/1 (<b>x</b>&y)") == "MCSMアプリ(bxby)"
