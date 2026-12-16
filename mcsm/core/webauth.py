@@ -476,6 +476,9 @@ class WebAuth:
         self._check_pw(password)
         with self._lock:
             self._acc(account_id)["pw"] = hash_password(password)
+            for d in self.data["devices"]:
+                if d["account"] == account_id:
+                    d["session"] = False  # 漏れたときのために、全部の端末でログインし直してもらう
             self._save()
 
     def update_account(self, account_id: str, role: str, servers) -> None:

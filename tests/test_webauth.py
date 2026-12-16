@@ -224,3 +224,12 @@ def test_owner_cannot_be_banned(tmp_path) -> None:
     oid = a.create_owner("owner1", "correct-horse")["id"]
     with pytest.raises(AuthError):
         a.ban_account(oid, ip_ban=True, discord_ids=[])
+
+
+def test_set_password_logs_out_devices(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    tok, p = a.signup(a.create_invite(), "friend", "correct-horse", "ua", "192.168.1.3")
+    a.decide(p["id"], True)
+    assert a.session(tok) is not None
+    a.set_password(p["account"], "another-pass")
+    assert a.session(tok) is None
