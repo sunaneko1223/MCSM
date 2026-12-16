@@ -694,7 +694,7 @@ class ServerService:
         out = Path(out_path)
         if out.suffix.lower() != ".zip":
             raise ServiceError("invalid", "保存先は .zip を指定してください")
-        if not worlds.world_folders(self._wdir(m), world):
+        if folder_name_problem(world) or not worlds.world_folders(self._wdir(m), world):
             raise ServiceError("invalid", "そのワールドはまだありません")
         job = self._new_job(name, "ワールドを書き出しています")
 
@@ -714,6 +714,8 @@ class ServerService:
         self._stopped(m, "ワールドの作り直し")
         if seed is not None and (len(seed) > 100 or "\n" in seed or "\r" in seed):
             raise ServiceError("invalid", "シード値が長すぎるか、使えない文字があります")
+        if folder_name_problem(world) or not worlds.is_world(self._wdir(m) / world):
+            raise ServiceError("invalid", "そのワールドは見つかりません")
         job = self._new_job(name, "作り直しの前にバックアップしています")
 
         async def work():

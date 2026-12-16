@@ -140,10 +140,14 @@ def explain(text: str) -> str:
 # ---------------- 予約(urlacl)とファイアウォール(管理者・1回だけ)----------------
 def setup_lines(port: int = 80) -> list[str]:
     """ファイアウォールを許可するときの Windows の確認で、一緒に行うこと(PowerShell の行)。"""
+    from .paths import user_sid
+
     u = url(port)
+    # この URL を受け持てるのは MCSM を使っている本人だけ(ほかのユーザーが証明書の確認に答えて、証明書を取れないように)
+    who = user_sid() or "WD"  # shortcut: 自分の SID がわからないときは前と同じ(だれでも)。ふつうは起きない
     return [
         f"  netsh http delete urlacl url={u} | Out-Null",
-        f"  netsh http add urlacl url={u} sddl='D:(A;;GX;;;WD)' | Out-Null",  # だれでも(この URL だけ)受け持てる
+        f"  netsh http add urlacl url={u} sddl='D:(A;;GX;;;{who})' | Out-Null",
         f"  Get-NetFirewallRule -DisplayName '{FW_RULE}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule",
         f"  New-NetFirewallRule -DisplayName '{FW_RULE}' -Group 'MCSM' -Direction Inbound -Action Allow -Protocol TCP"
         f" -LocalPort {port} -Profile Any | Out-Null",

@@ -32,6 +32,8 @@ EVENTS = {"start": "起動", "stop": "停止", "crash": "落ちた", "join": "�
 PERMS = ("view", "power", "cmd")
 ACCOUNT_PERMS = {"admin": set(PERMS), "operator": set(PERMS), "viewer": {"view"}}
 LINK_TTL = 600  # /mcsm link のコードの有効時間(秒)
+LINK_FAIL_LIMIT = 5  # コードの入れ間違いの上限(アカウントごと、10分間。当てずっぽうで他人の Discord をつながせないように)
+CHAT_RATE = (5, 10.0)  # Discord からマイクラへのチャット: 1人あたり 10秒に5回まで
 CONSOLE_FLUSH = 3.0  # コンソールのログをまとめて流す間隔(秒)
 CONSOLE_KEEP = 200  # 送りきれないときに残す行数
 INVITE_PERMS = 1024 + 2048 + 16384 + 65536  # チャンネルを見る・送る・埋め込み・履歴
@@ -39,7 +41,8 @@ COLORS = {"update": 0x7AA2F7, "start": 0x34D399, "stop": 0x949BA4, "crash": 0xF2
 CHAT_RE = re.compile(r"^(?:\[Not Secure\]\s*)?<(?P<name>[^<>]{1,40})>\s(?P<text>.+)$")
 WEBHOOK_RE = re.compile(r"^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+$")
 _MD = re.compile(r"([\\*_~|`>])")
-_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+_CTRL = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029§]")  # 制御文字・改行のなかま・マイクラの色コード
+_IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:]{3,}\]")
 
 
 def default_cfg() -> dict:
@@ -58,6 +61,11 @@ def escape_md(text: str) -> str:
 def one_line(text: str, limit: int = 256) -> str:
     """Discord からの文をマイクラに送れる1行にする(改行・制御文字を消す)。"""
     return _CTRL.sub(" ", text).strip()[:limit]
+
+
+def mask_ip(text: str) -> str:
+    """コンソールを Discord に流すとき、プレイヤーの IP アドレスを伏せる。"""
+    return _IP.sub("***", text)
 
 
 def invite_url(app_id: str) -> str:
@@ -118,6 +126,8 @@ class DiscordBridge:
         self._online: dict[str, list[str]] = {}
         self._console: dict[str, list[str]] = {}
         self._codes: dict[str, dict] = {}
+        self._link_fails: dict[str, list[float]] = {}
+        self._chat_times: dict[str, list[float]] = {}
         self._unsub = None
         self._flush_task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -378,14 +388,16 @@ class DiscordBridge:
         s = self.server_cfg(server)
         if self.cfg["mode"] == "bot" and s["console"]:
             buf = self._console.setdefault(server, [])
-            buf.append(text.rstrip("\r\n"))
+            buf.append(mask_ip(text.rstrip("\r\n")))
             if len(buf) > CONSOLE_KEEP:
                 del buf[: len(buf) - CONSOLE_KEEP]
                 buf[0] = "…(多すぎるので省略しました)"
         target = self._targets(server, "chat")
         if not target:
             return
-        m = CHAT_RE.match(parse_line(text).message.strip())
+        pl = parse_line(text)
+        # プラグインなどが出した「<名前> 文」をチャットと間違えないよう、サーバーの INFO の行だけ
+        m = CHAT_RE.match(pl.message.strip()) if pl.level == "INFO" else None
         if not m:
             return
         name, said = m.group("name").strip(), m.group("text").strip()
@@ -516,6 +528,9 @@ class DiscordBridge:
             d = self._describe(name)
             if s["chat"] == channel_id and d.get("state") == State.RUNNING.value:
                 said = one_line(text, 200)
+                if said and not self._chat_allowed(str(user.get("id", ""))):
+                    reply = "送るのが速すぎます。少し待ってから送ってください"
+                    said = ""
                 if said:
                     try:
                         await self.service.send_command(name, self._chat_command(name, one_line(user.get("name", ""), 32), said))
@@ -529,28 +544,62 @@ class DiscordBridge:
                     reply = f"{name} は動いていません"
                     continue
                 cmd = one_line(text, 1000).lstrip("/")
+                if cmd.split(" ", 1)[0].lower() in ("stop", "restart") and "power" not in self.perms(user, name):
+                    reply = "この操作はできません(起動・停止の権限がありません)"
+                    continue
                 if cmd:
-                    await self.service.send_command(name, cmd)
+                    try:
+                        await self.service.send_command(name, cmd)
+                    except Exception as e:
+                        log.warning("Discord からのコマンドを送れませんでした: %s", e)
+                        reply = f"{name} にコマンドを送れませんでした"
         return reply
+
+    def _chat_allowed(self, user_id: str) -> bool:
+        n, span = CHAT_RATE
+        now = self.clock()
+        times = [t for t in self._chat_times.get(user_id, []) if now - t < span]
+        if len(times) >= n:
+            self._chat_times[user_id] = times
+            return False
+        self._chat_times[user_id] = [*times, now]
+        if len(self._chat_times) > 5000:  # 覚える人数が増え続けないように
+            self._chat_times = {k: v for k, v in self._chat_times.items() if v and now - v[-1] < span}
+        return True
 
     # ---------------- アカウントとつなぐ ----------------
     def make_link_code(self, discord_id: str, discord_name: str) -> str:
         now = self.clock()
-        self._codes = {k: v for k, v in self._codes.items() if v["exp"] > now}
+        # 1人につき使えるコードは最新の1つだけ
+        self._codes = {k: v for k, v in self._codes.items() if v["exp"] > now and v["discord_id"] != str(discord_id)}
         alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         code = "".join(secrets.choice(alphabet) for _ in range(3)) + "-" + "".join(secrets.choice(alphabet) for _ in range(3))
         self._codes[code] = {"discord_id": str(discord_id), "discord_name": discord_name, "exp": now + LINK_TTL}
         return code
 
-    def link(self, code: str, account_id: str) -> dict:
+    def link(self, code: str, account_id: str, confirm: bool = False) -> dict:
+        """confirm=False のときはつながず、相手の Discord の名前を知らせる(他人のコードを貼らされていないか確かめてもらう)。"""
+        now = self.clock()
+        fails = [t for t in self._link_fails.get(account_id, []) if now - t < LINK_TTL]
+        self._link_fails[account_id] = fails
+        if len(fails) >= LINK_FAIL_LIMIT:
+            raise DiscordError("locked", "何度も間違えたので、10分ほど待ってから試してください")
         code = code.strip().upper().replace(" ", "")
         if len(code) == 6:
             code = code[:3] + "-" + code[3:]
         c = self._codes.get(code)
-        if c is None or c["exp"] <= self.clock():
+        if c is None or c["exp"] <= now:
+            fails.append(now)
             raise DiscordError("bad_code", "コードが正しくないか、時間が切れています。Discord で /mcsm link をやり直してください")
         if self.webauth.account(account_id) is None:
             raise DiscordError("not_found", "アカウントが見つかりません")
+        if not confirm:
+            raise DiscordError(
+                "confirm",
+                f"Discord の「{c['discord_name']}」とつなぎます。"
+                "自分の Discord アカウントで間違いなければ、もう一度「つなぐ」を押してください。"
+                "人に頼まれて入れたコードなら、つながないでください。",
+            )
         del self._codes[code]
         with self._lock:
             self.cfg["links"] = [x for x in self.cfg["links"] if x["discord_id"] != c["discord_id"]]

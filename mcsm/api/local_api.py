@@ -1032,6 +1032,9 @@ def create_app(
         lt = await asyncio.to_thread(selfupdate.latest)
         if not lt["url"]:
             raise ServiceError("update", "インストーラーが見つかりませんでした")
+        if not lt["sha256"]:
+            # 中身を確かめられないインストーラーは動かさない(すべてのユーザー向けに入れたときは管理者の権限で動くため)
+            raise ServiceError("update", "インストーラーを確かめる情報がありません。Releases のページから入れてください")
         dest = app_data_dir() / "update" / f"MCSM-Setup-{lt['version']}.exe"
         dest.parent.mkdir(parents=True, exist_ok=True)
         job = service._new_job("", f"MCSM {lt['version']} をダウンロードします")
@@ -1041,7 +1044,7 @@ def create_app(
                 _dl,
                 lt["url"],
                 dest,
-                allow_unverified=True,
+                sha256=lt["sha256"],
                 progress=service._progress_cb(job, "ダウンロード", 0, 95),
                 cancel=job.cancel,
                 retries=2,
@@ -1049,7 +1052,7 @@ def create_app(
             await asyncio.to_thread(selfupdate.check_file, dest, lt["size"], lt["sha256"])
             service._report(job, "ダウンロードしました", 100)
             log = app_data_dir() / "logs" / "update-install.log"
-            job.result = {"path": str(dest), "command": selfupdate.installer_command(dest, log)}
+            job.result = {"path": str(dest), "command": selfupdate.installer_command(dest, log), "sha256": lt["sha256"], "size": lt["size"]}
 
         return {"job": service._start_job(job, work())}
 
@@ -1138,7 +1141,7 @@ def create_app(
 
     @app.post("/api/v1/discord/links", dependencies=[r])
     async def discord_link(body: DiscordLinkBody):
-        return discord_bridge.link(body.code, body.account)
+        return discord_bridge.link(body.code, body.account, confirm=True)  # PC の画面で選んだものなので確認は済んでいる
 
     @app.delete("/api/v1/discord/links/{discord_id}", dependencies=[r])
     async def discord_unlink(discord_id: str):

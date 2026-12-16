@@ -28,6 +28,8 @@ COOKIE = "mcsm_dev"
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_WORLD_UPLOAD = 2 * 1024 * 1024 * 1024  # ワールドは大きいので別の上限
+MAX_AUTH_BODY = 8 * 1024  # ログイン・アカウント作成の内容(ログインしていない人から来るので小さく)
+MAX_API_BODY = 1024 * 1024  # 中の API へ渡す内容
 EXPORT_TTL = 3600  # 書き出した zip をダウンロードできる時間(秒)
 
 # 役割ごとにできること
@@ -40,7 +42,6 @@ RULES: list[tuple[str, str, str]] = [
     ("GET", r"/servers", VIEW),
     ("GET", S, VIEW),
     ("GET", S + r"/(console|players|metrics|worlds|backups|backup-settings|schedules|plugins|packs|ports|settings|icon)", VIEW),
-    ("GET", S + r"/market/(search|releases)", VIEW),
     ("GET", r"/jobs", VIEW),
     ("GET", S + r"/bds-update", VIEW),
     # ---- 動かす(オペレーター)----
@@ -62,6 +63,7 @@ RULES: list[tuple[str, str, str]] = [
     ("POST", S + r"/plugins/(toggle|delete)", ADMIN),
     ("POST", S + r"/packs/(toggle|delete)", ADMIN),
     ("PUT", S + r"/packs/required", ADMIN),
+    ("GET", S + r"/market/(search|releases)", ADMIN),  # 入れられるのは管理者だけなので、探すのも管理者
     ("POST", S + r"/market/install", ADMIN),
     ("POST", S + r"/ports", ADMIN),
     ("POST", S + r"/ports/(check|router)", ADMIN),
@@ -102,15 +104,62 @@ from ..core.tailscale import in_tailnet  # noqa: E402
 
 
 def client_ip(req_or_ws) -> str:
-    host = req_or_ws.client.host if req_or_ws.client else ""
-    # 次の段階(Cloudflare Tunnel)用: PC の中から来たときだけ、本当の相手のアドレスを信じる
-    cf = req_or_ws.headers.get("cf-connecting-ip")
-    if cf and host in ("127.0.0.1", "::1"):
-        return cf
-    xff = req_or_ws.headers.get("x-forwarded-for")  # Tailscale Funnel(127.0.0.1 の専用の入口に渡される)
-    if xff and host in ("127.0.0.1", "::1"):
-        return xff.split(",")[0].strip()
-    return host
+    # Tailscale Funnel の X-Forwarded-For は uvicorn が読み替える(127.0.0.1 から来たときだけ、右端の値)。
+    # ここでヘッダーを読み直すと、相手が書いた値を信じてしまうので、uvicorn が決めた相手だけを使う
+    return req_or_ws.client.host if req_or_ws.client else ""
+
+
+# Web から渡せる JVM 引数。-javaagent や -XX:OnError などで PC の中のプログラムを動かせないよう、
+# よく使うチューニングだけを通す(値にパスは書けない)。
+_JVM_XX = re.compile(r"^-XX:[+-]?[A-Za-z][A-Za-z0-9]*(=[\w.%+-]*)?$")
+_JVM_X = re.compile(r"^-X(ss|mn)\d+[kKmMgG]?$")
+_JVM_D = re.compile(
+    r"^-D(file\.encoding|terminal\.[\w.]+|paper\.[\w.]+|Paper\.[\w.]+|using\.aikars\.flags|aikars\.new\.flags|"
+    r"com\.mojang\.eula\.agree|IReallyKnowWhatIAmDoingISwear|disable\.watchdog|log4j2\.formatMsgNoLookups)(=[\w.%+:/-]*)?$"
+)
+_JVM_XX_DENY = re.compile(r"^-XX:[+-]?(OnError|OnOutOfMemoryError|Flags|VMOptionsFile|\w*(File|Path|Dir|Directory|Log))\b")
+
+
+def web_jvm_args_ok(raw) -> bool:
+    args = raw.split() if isinstance(raw, str) else [str(a) for a in (raw or [])]
+    for a in args:
+        if _JVM_XX_DENY.match(a):
+            return False
+        if not (_JVM_XX.match(a) or _JVM_X.match(a) or _JVM_D.match(a)):
+            return False
+    return True
+
+
+def clean_settings(d: dict) -> dict:
+    """管理者以外に返す設定。PC の中の場所・起動の設定・一覧にない項目(rcon.password など)は見せない。"""
+    out = {k: v for k, v in d.items() if k not in ("dir", "launch")}
+    out["extra"] = []
+    return out
+
+
+_ACCOUNT_PATH = re.compile(r"^/web/(accounts|pending)/[^/]+$")
+
+
+def grants_admin(method: str, path: str, d: dict) -> bool:
+    """Web から管理者を増やそうとしているか(管理者を増やすのは PC の画面だけ)。"""
+    if method not in ("POST", "PUT") or not _ACCOUNT_PATH.match(path):
+        return False
+    if path.startswith("/web/pending/") and not d.get("approve"):
+        return False
+    return d.get("role") == "admin"
+
+
+async def read_limited(request, limit: int) -> bytes | None:
+    """内容を上限まで読む。超えたら None(大きなデータでメモリを使い切られないように)。"""
+    n = request.headers.get("content-length")
+    if n and n.isdigit() and int(n) > limit:
+        return None
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > limit:
+            return None
+    return bytes(buf)
 
 
 def is_lan(ip: str) -> bool:
@@ -183,10 +232,13 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         return {"ok": auth.invite_ok(tok), "pc": service.pc_name() if hasattr(service, "pc_name") else ""}
 
     async def body(request: Request) -> dict:
+        raw = await read_limited(request, MAX_AUTH_BODY)
+        if not raw:
+            return {}
         try:
-            d = await request.json()
+            d = json.loads(raw)
             return d if isinstance(d, dict) else {}
-        except ValueError:
+        except (ValueError, UnicodeDecodeError):
             return {}
 
     @app.post("/web/api/auth/signup")
@@ -196,8 +248,13 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             return err("lan_only", "アカウントは、PC と同じ Wi-Fi の中からだけ作れます", 403)
         d = await body(request)
         try:
-            tok, p = auth.signup(
-                str(d.get("invite", "")), str(d.get("name", "")), str(d.get("password", "")), request.headers.get("user-agent", ""), ip
+            tok, p = await asyncio.to_thread(  # パスワードの計算は重いので、ほかの操作を止めないように
+                auth.signup,
+                str(d.get("invite", "")),
+                str(d.get("name", "")),
+                str(d.get("password", "")),
+                request.headers.get("user-agent", "")[:300],
+                ip,
             )
         except AuthError as e:
             return err(e.code, e.message)
@@ -209,11 +266,12 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     async def login(request: Request):
         d = await body(request)
         try:
-            tok, p = auth.login(
+            tok, p = await asyncio.to_thread(
+                auth.login,
                 str(d.get("name", "")),
                 str(d.get("password", "")),
                 request.cookies.get(COOKIE),
-                request.headers.get("user-agent", ""),
+                request.headers.get("user-agent", "")[:300],
                 client_ip(request),
             )
         except AuthError as e:
@@ -270,6 +328,8 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                 data = json.dumps(items, ensure_ascii=False).encode()
             elif re.fullmatch(r"/servers/[^/]+", path):
                 data = json.dumps(clean(r.json()), ensure_ascii=False).encode()
+            elif re.fullmatch(r"/servers/[^/]+/settings", path) and account["role"] != "admin":
+                data = json.dumps(clean_settings(r.json()), ensure_ascii=False).encode()
             elif path == "/jobs":
                 d = r.json()
                 d["jobs"] = [j for j in d.get("jobs", []) if can_see(account, str(j.get("name", "")))]
@@ -289,6 +349,15 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                 return err("not_found", "サーバーが見つかりません", 404)
         return None
 
+    async def _same_jvm_args(server_path: str, ja) -> bool:
+        r = await inner.get(f"/api/v1{server_path}/settings", headers=H)
+        try:
+            cur = (r.json().get("launch") or {}).get("jvm_args") or []
+        except ValueError:
+            return False
+        new = ja.split() if isinstance(ja, str) else [str(a) for a in ja]
+        return new == [str(a) for a in cur]
+
     async def _installs() -> set[str]:
         r = await inner.get("/api/v1/java/installs", headers=H)
         try:
@@ -306,16 +375,37 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         bad = check(acc, request.method, path)
         if bad is not None:
             return bad
-        content = await request.body() if request.method != "GET" else None
-        # PC の中の好きなプログラムを動かせないように、Java の場所は MCSM が見つけたものだけ
-        if content and (path.endswith("/launch") or path == "/servers/create"):
+        content = None
+        if request.method != "GET":
+            content = await read_limited(request, MAX_API_BODY)
+            if content is None:
+                return err("too_big", "内容が大きすぎます", 413)
+        d: dict = {}
+        if content:
             try:
                 d = json.loads(content)
-            except ValueError:
+            except (ValueError, UnicodeDecodeError):
                 return err("invalid", "内容が正しくありません")
+            if not isinstance(d, dict):
+                d = {}
+        # 管理者を増やす・管理者を変える/消すのは PC の画面だけ(乗っ取られた管理者のセッションで仲間を増やせないように)
+        if grants_admin(request.method, path, d):
+            return err("pc_only", "管理者にするのは PC の MCSM からだけできます", 403)
+        mt = re.fullmatch(r"/web/accounts/([^/]+)", path)
+        if mt and request.method in ("PUT", "DELETE"):
+            target = auth.account(mt.group(1))
+            if target is not None and target.get("role") == "admin":
+                return err("pc_only", "管理者のアカウントは PC の MCSM からだけ変えられます", 403)
+        # PC の中の好きなプログラムを動かせないように、Java の場所は MCSM が見つけたものだけ、JVM 引数はチューニングだけ
+        if content and (path.endswith("/launch") or path == "/servers/create"):
             jp = d.get("java_path") or (d.get("launch") or {}).get("java_path")
             if jp and jp not in await _installs():
                 return err("invalid", "Java は、見つかった一覧から選んでください")
+            ja = d.get("jvm_args", (d.get("launch") or {}).get("jvm_args"))
+            if ja and path.endswith("/launch") and await _same_jvm_args(path[: -len("/launch")], ja):
+                ja = None  # PC で設定したものをそのまま送り返しているだけなら、メモリなどの変更を止めない
+            if ja and not web_jvm_args_ok(ja):
+                return err("invalid", "Web版で設定できる JVM 引数は -XX: などのチューニングだけです。ほかは PC の画面で設定してください")
             if path == "/servers/create":
                 d.pop("dir", None)  # 置き場所は決まった場所だけ
                 d.pop("servers_root", None)
@@ -388,9 +478,9 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             return err("unavailable", "Discord 連携が使えません")
         from .discord_bridge import DiscordError
 
-        code = str((await body(request)).get("code", ""))
+        d = await body(request)
         try:
-            b.link(code, u["account"]["id"])
+            b.link(str(d.get("code", "")), u["account"]["id"], confirm=d.get("confirm") is True)
         except DiscordError as e:
             return err(e.code, e.message)
         return {"links": my_links(u["account"]["id"])}
@@ -502,6 +592,8 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         e = _exports.get(tok)
         if u is None or e is None or e["account"] != u["account"]["id"]:
             return err("not_found", "見つかりません。もう一度ダウンロードしてください", 404)
+        if check(u["account"], "POST", f"/servers/{e['server']}/worlds/new") is not None:  # 権限を外されていないか
+            return err("forbidden", "この操作をする権限がありません", 403)
         if not e["path"].is_file():
             return err("not_ready", "まだ書き出しています", 409)
         return FileResponse(e["path"], filename=e["path"].name, media_type="application/zip")
@@ -509,6 +601,11 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     # ---------- お知らせ ----------
     @app.websocket("/web/api/events")
     async def events(ws: WebSocket):
+        # ほかのサイト(同じ PC の別のポートなど)からつながれないように、MCSM の画面からだけ受ける
+        origin = ws.headers.get("origin")
+        if origin and origin.split("://", 1)[-1] != ws.headers.get("host", ""):
+            await ws.close(code=4403)
+            return
         u = auth.session(ws.cookies.get(COOKIE), client_ip(ws))
         if u is None:
             await ws.close(code=4401)

@@ -8,10 +8,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
-import tempfile
 
 from .precheck import no_window_flags
 
@@ -37,6 +37,15 @@ def prefix(server: str) -> str:
     return f"MCSM - {server} ("
 
 
+def rule_name(server: str, proto: str) -> str:
+    # 名前で完全に一致させる(「A」の操作で「A (2)」のルールまで消さないように)
+    return prefix(server) + proto + ")"
+
+
+def _names(server: str) -> str:
+    return f"@({_q(rule_name(server, 'TCP'))}, {_q(rule_name(server, 'UDP'))})"
+
+
 def needed(ports: list[dict]) -> dict[str, list[int]]:
     """開けるポートの一覧 → {"TCP": [...], "UDP": [...]}。"""
     out: dict[str, list[int]] = {"TCP": [], "UDP": []}
@@ -55,8 +64,8 @@ def ports_label(need: dict[str, list[int]]) -> str:
 def status_script(server: str, java: str) -> str:
     return (
         "$ErrorActionPreference='SilentlyContinue';"
-        f"$p={_q(os.path.abspath(java))};$s={_q(prefix(server))};"
-        "$mine=@(Get-NetFirewallRule -Group 'MCSM' | Where-Object { $_.DisplayName.StartsWith($s) } | ForEach-Object {"
+        f"$p={_q(os.path.abspath(java))};$s={_names(server)};"
+        "$mine=@(Get-NetFirewallRule -Group 'MCSM' | Where-Object { $_.DisplayName -in $s } | ForEach-Object {"
         " $pf=$_ | Get-NetFirewallPortFilter; $af=$_ | Get-NetFirewallApplicationFilter;"
         " [pscustomobject]@{name=$_.DisplayName; enabled=[string]$_.Enabled; program=[string]$af.Program;"
         " protocol=[string]$pf.Protocol; ports=(@($pf.LocalPort) -join ',')} });"
@@ -136,7 +145,7 @@ def status(server: str, java: str, ports: list[dict]) -> dict:
 def _remove_mine(server: str) -> str:
     return (
         "Get-NetFirewallRule -Group 'MCSM' -ErrorAction SilentlyContinue"
-        f" | Where-Object {{ $_.DisplayName.StartsWith({_q(prefix(server))}) }} | Remove-NetFirewallRule"
+        f" | Where-Object {{ $_.DisplayName -in {_names(server)} }} | Remove-NetFirewallRule"
     )
 
 
@@ -151,7 +160,7 @@ def apply_script(
     ]
     for proto, ports in need.items():
         lines.append(
-            f"  New-NetFirewallRule -DisplayName {_q(prefix(server) + proto + ')')} -Group 'MCSM' -Direction Inbound -Action Allow"
+            f"  New-NetFirewallRule -DisplayName {_q(rule_name(server, proto))} -Group 'MCSM' -Direction Inbound -Action Allow"
             f" -Program {_q(os.path.abspath(java))} -Protocol {proto} -LocalPort {','.join(map(str, ports))} -Profile Any"
             + (f" -RemoteAddress {remote}" if remote else "")
             + " | Out-Null"
@@ -166,6 +175,26 @@ def remove_script(server: str) -> str:
     return "$ErrorActionPreference='Stop'\ntry {\n  " + _remove_mine(server) + "\n  exit 0\n} catch { exit 1 }\n"
 
 
+def powershell_exe() -> str:
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
+MAX_CMDLINE = 32000  # Windows のコマンドラインの上限(32767 文字)より少し下
+
+
+def encoded_args(script: str) -> str:
+    """PowerShell に渡す引数。スクリプトは -EncodedCommand で直接渡す。
+
+    一時ファイルに書くと、管理者の確認が出ている間にほかのアプリが中身を書き換えられるため。
+    """
+    enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    args = f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {enc}"
+    if len(args) > MAX_CMDLINE:
+        raise FirewallError("ファイアウォールの設定が長すぎます")
+    return args
+
+
 def _run_elevated(script: str) -> None:
     """管理者として PowerShell を動かす(Windows の確認画面が出る)。終わるまで待つ。"""
     if not supported():
@@ -174,55 +203,47 @@ def _run_elevated(script: str) -> None:
         with open(os.path.join(FAKE, "scripts.log"), "a", encoding="utf-8") as f:
             f.write(script + "----\n")
         return
-    fd, path = tempfile.mkstemp(suffix=".ps1", prefix="mcsm-fw-")
-    with os.fdopen(fd, "w", encoding="utf-8-sig") as f:  # BOM つき(Windows PowerShell 5.1 で日本語の名前を読むため)
-        f.write(script)
-    try:
-        import ctypes
-        from ctypes import wintypes
+    params = encoded_args(script)
+    import ctypes
+    from ctypes import wintypes
 
-        class SEI(ctypes.Structure):
-            _fields_ = [
-                ("cbSize", wintypes.DWORD),
-                ("fMask", ctypes.c_ulong),
-                ("hwnd", wintypes.HWND),
-                ("lpVerb", wintypes.LPCWSTR),
-                ("lpFile", wintypes.LPCWSTR),
-                ("lpParameters", wintypes.LPCWSTR),
-                ("lpDirectory", wintypes.LPCWSTR),
-                ("nShow", ctypes.c_int),
-                ("hInstApp", wintypes.HINSTANCE),
-                ("lpIDList", ctypes.c_void_p),
-                ("lpClass", wintypes.LPCWSTR),
-                ("hkeyClass", wintypes.HKEY),
-                ("dwHotKey", wintypes.DWORD),
-                ("hIconOrMonitor", wintypes.HANDLE),
-                ("hProcess", wintypes.HANDLE),
-            ]
+    class SEI(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("fMask", ctypes.c_ulong),
+            ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR),
+            ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int),
+            ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p),
+            ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY),
+            ("dwHotKey", wintypes.DWORD),
+            ("hIconOrMonitor", wintypes.HANDLE),
+            ("hProcess", wintypes.HANDLE),
+        ]
 
-        sei = SEI()
-        sei.cbSize = ctypes.sizeof(SEI)
-        sei.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS(終わるのを待つため)
-        sei.lpVerb = "runas"
-        sei.lpFile = "powershell"
-        sei.lpParameters = f'-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{path}"'
-        sei.nShow = 0
-        if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):  # type: ignore[attr-defined]
-            if ctypes.GetLastError() == 1223:  # type: ignore[attr-defined]
-                raise FirewallError("Windows の確認で「いいえ」が選ばれました")
-            raise FirewallError("ファイアウォールの設定を始められませんでした")
-        k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        k32.WaitForSingleObject(sei.hProcess, 120_000)
-        code = wintypes.DWORD()
-        k32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
-        k32.CloseHandle(sei.hProcess)
-        if code.value != 0:
-            raise FirewallError("ファイアウォールのルールを変えられませんでした")
-    finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+    sei = SEI()
+    sei.cbSize = ctypes.sizeof(SEI)
+    sei.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS(終わるのを待つため)
+    sei.lpVerb = "runas"
+    sei.lpFile = powershell_exe()  # 名前だけだと、PATH の先に置かれた偽物を管理者で動かしてしまうおそれがある
+    sei.lpParameters = params
+    sei.nShow = 0
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):  # type: ignore[attr-defined]
+        if ctypes.GetLastError() == 1223:  # type: ignore[attr-defined]
+            raise FirewallError("Windows の確認で「いいえ」が選ばれました")
+        raise FirewallError("ファイアウォールの設定を始められませんでした")
+    k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    k32.WaitForSingleObject(sei.hProcess, 120_000)
+    code = wintypes.DWORD()
+    k32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
+    k32.CloseHandle(sei.hProcess)
+    if code.value != 0:
+        raise FirewallError("ファイアウォールのルールを変えられませんでした")
 
 
 def allow(server: str, java: str, ports: list[dict], disable_ids: list[str], remote: str = "", extra: list[str] | None = None) -> None:

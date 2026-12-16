@@ -29,8 +29,14 @@ NAME_RE = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 MIN_PASSWORD = 8
 INVITE_TTL = 24 * 3600
 PENDING_TTL = 5 * 60
-FAIL_LIMIT = 5  # これだけ間違えたら
+FAIL_LIMIT = 5  # 同じ IP から同じ名前でこれだけ間違えたら
 FAIL_LOCK = 5 * 60  # この間ログインを止める(秒)
+IP_FAIL_LIMIT = 20  # 1つの IP からの間違い(いろいろな名前を試すのを止める)
+NAME_FAIL_LIMIT = 30  # 1つの名前への間違い(いろいろな IP からの総当たり用。本人を締め出しにくいよう多め)
+MAX_FAIL_KEYS = 10_000  # 覚えておく数の上限(大量の名前を送られてもメモリが増え続けないように)
+MAX_PASSWORD = 256  # 長すぎるパスワードは計算させない
+SESSION_IDLE = 60 * 24 * 3600  # これだけ使われなかった端末はログインし直し(なくしたスマホなど)
+_DUMMY_PW = "scrypt$" + "00" * 16 + "$" + "00" * 32  # ない名前でも同じだけ時間をかける(名前を当てられないように)
 
 
 class AuthError(Exception):
@@ -170,16 +176,29 @@ class WebAuth:
             return any(hmac.compare_digest(i["hash"], _h(token)) for i in self.data["invites"])
 
     # ---- 失敗の数え方 ----
-    def _check_fails(self, key: str) -> None:
+    def _check_fails(self, key: str, limit: int = FAIL_LIMIT) -> None:
         now = self.clock()
         fails = [t for t in self._fails.get(key, []) if now - t < FAIL_LOCK]
-        self._fails[key] = fails
-        if len(fails) >= FAIL_LIMIT:
+        if fails:
+            self._fails[key] = fails
+        else:
+            self._fails.pop(key, None)
+        if len(fails) >= limit:
             wait = int(FAIL_LOCK - (now - fails[0])) // 60 + 1
             raise AuthError("locked", f"何度も間違えたので、{wait}分ほど待ってから試してください")
 
     def _fail(self, key: str) -> None:
+        if key not in self._fails and len(self._fails) >= MAX_FAIL_KEYS:
+            now = self.clock()
+            self._fails = {k: v for k, v in self._fails.items() if v and now - v[-1] < FAIL_LOCK}
+            while len(self._fails) >= MAX_FAIL_KEYS:  # それでも多ければ古いものから捨てる
+                self._fails.pop(next(iter(self._fails)))
         self._fails.setdefault(key, []).append(self.clock())
+
+    def _fail_keys(self, name: str, ip: str) -> list[tuple[str, int]]:
+        # 名前だけで止めると、だれでも本人を締め出せる。IP と名前の組で数え、名前だけの上限は多めにする
+        n = (name or "").lower()
+        return [(f"pair:{ip}:{n}", FAIL_LIMIT), (f"ip:{ip}", IP_FAIL_LIMIT), (f"name:{n}", NAME_FAIL_LIMIT)]
 
     # ---- 端末と許可待ち ----
     def _new_device(self, account_id: str, ua: str, ip: str) -> tuple[dict, str]:
@@ -230,6 +249,8 @@ class WebAuth:
             raise AuthError("bad_name", "名前は英数字と _ の3〜16文字にしてください")
         if len(password or "") < MIN_PASSWORD:
             raise AuthError("bad_password", f"パスワードは{MIN_PASSWORD}文字以上にしてください")
+        if len(password) > MAX_PASSWORD:
+            raise AuthError("bad_password", f"パスワードは{MAX_PASSWORD}文字以内にしてください")
         with self._lock:
             self._gc()
             inv = next((i for i in self.data["invites"] if hmac.compare_digest(i["hash"], _h(invite or ""))), None)
@@ -256,14 +277,18 @@ class WebAuth:
 
     def login(self, name: str, password: str, device_token: str | None, ua: str, ip: str) -> tuple[str, dict | None]:
         """(端末のトークン, 許可待ち)。許可済みの端末なら許可待ちは None。"""
+        if not NAME_RE.match(name or "") or len(password or "") > MAX_PASSWORD:
+            raise AuthError("bad_login", "名前かパスワードが違います")
         with self._lock:
-            for key in (f"ip:{ip}", f"name:{(name or '').lower()}"):
-                self._check_fails(key)
+            keys = self._fail_keys(name, ip)
+            for key, limit in keys:
+                self._check_fails(key, limit)
             self._gc()
             acc = next((a for a in self.data["accounts"] if a["name"].lower() == (name or "").lower()), None)
-            if acc is None or not check_password(password or "", acc["pw"]):
-                self._fail(f"ip:{ip}")
-                self._fail(f"name:{(name or '').lower()}")
+            ok = check_password(password or "", acc["pw"] if acc else _DUMMY_PW)
+            if acc is None or not ok:
+                for key, _ in keys:
+                    self._fail(key)
                 raise AuthError("bad_login", "名前かパスワードが違います")
             dev = self._device(device_token) if device_token else None
             if dev is not None and dev["account"] == acc["id"] and dev["approved"] and acc["approved"]:
@@ -299,6 +324,10 @@ class WebAuth:
             if acc is None:
                 return None
             now = self.clock()
+            if now - dev.get("last_seen", now) > SESSION_IDLE:
+                dev["session"] = False  # 長く使っていない端末は、もう一度パスワードを入れてもらう
+                self._save()
+                return None
             if now - dev.get("last_seen", 0) > 60:  # 書き込みを減らす
                 dev["last_seen"], dev["ip"] = now, ip or dev["ip"]
                 self._save()

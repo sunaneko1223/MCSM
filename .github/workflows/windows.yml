@@ -23,7 +23,12 @@ jobs:
       - name: 部品を入れる
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[gui]" pyinstaller
+          python -m pip install ".[gui,dev]" pyinstaller
+
+      - name: テストと検査
+        run: |
+          python -m ruff check .
+          python -m pytest -q tests
 
       - name: バージョン
         shell: pwsh

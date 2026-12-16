@@ -1,0 +1,47 @@
+import pytest
+
+from mcsm import mcp_server as m
+
+
+class FakeCore:
+    def __init__(self) -> None:
+        self.calls = []
+
+    def call(self, method, path, body=None, timeout=None):
+        self.calls.append((method, path, body))
+        return {"fingerprint": "x", "running": False, "id": "1"}
+
+
+class S:
+    def __init__(self, perms=None, confirmed=True):
+        self.core = FakeCore()
+        self.perms = perms or {}
+        self.confirmed = []
+
+    def confirm(self, title, text):
+        self.confirmed.append(title)
+
+
+def test_schedule_command_needs_command_perm() -> None:
+    with pytest.raises(m.ToolError):
+        m.t_add_schedule(S({"schedule": True}), {"server": "a", "action": "command", "time": "03:00", "command": "op x"})
+
+
+def test_schedule_restart_ok_without_command_perm() -> None:
+    s = S({"schedule": True})
+    m.t_add_schedule(s, {"server": "a", "action": "restart", "time": "03:00"})
+    assert any(c[1].endswith("/schedules") for c in s.core.calls)
+
+
+@pytest.mark.parametrize("key", ["rcon.password", "enable-rcon", "level-name", "management-server-secret"])
+def test_set_props_locks_dangerous_keys(key) -> None:
+    with pytest.raises(m.ToolError):
+        m.t_set_props(S(), {"server": "a", "changes": {key: "x"}})
+
+
+def test_install_plugin_asks_user() -> None:
+    s = S()
+    s.wait_job = lambda _id: {"message": "ok"}
+    s.core.call = lambda *a, **k: {"job": {"id": "1"}}
+    m.t_install_plugin(s, {"server": "a", "source": "modrinth", "id": "x"})
+    assert s.confirmed
