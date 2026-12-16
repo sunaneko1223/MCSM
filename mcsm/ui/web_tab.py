@@ -1,4 +1,5 @@
-"""API & Remote > Web版(PC側): Web版のオン/オフ・アドレスと QR・招待リンク・アカウント・端末。
+"""API & Remote > Web版(PC側): 入口(LAN・インターネット・Tailscale)のオン/オフとアドレス・QR。
+アカウントと端末はアカウントタブ(account_tab.py)。招待のダイアログ・権限の欄はここに置いて、そちらから使う。
 新しいアカウント・端末の許可は WebApproveDialog(MainWindow が出す)。
 """
 
@@ -16,7 +17,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QRadioButton,
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .app_settings import SetPanel, SetRow
-from .widgets import StatePill, Switch
+from .widgets import Fold, Switch
 from .widgets import wrap_label as _lb
 
 if TYPE_CHECKING:
@@ -199,53 +199,57 @@ class WebTab(QScrollArea):
         self.fw_btn.clicked.connect(self._fw_allow)
         self.fw_row = SetRow("Windows ファイアウォール", "確かめています…", self.fw_btn)
         self.fw_state = ""
-        rows = [
-            SetRow("Web版を使う", "オンにすると、同じ Wi-Fi のスマホ・PC のブラウザから MCSM を使えます。", self.enabled),
-            SetRow("ポート", "Web版の入口(TCP)。", self.port),
-            self.fw_row,
-        ]
-        v.addWidget(SetPanel(rows))
-        # アドレスと QR
+        from .tailscale_ui import TailscaleSection
+        from .web_external_ui import ExternalSection
+
+        self.external = ExternalSection(ctl)
+        self.external.on_state = self._ext_state
+        self.tailscale = TailscaleSection(ctl)
+        self.tailscale.on_state = self._ts_state
+        self.ts_sw = Switch()  # Tailscale の中から・Funnel のどちらかがオン
+        self.ts_sw.toggled.connect(self._set_ts)
+        # 1. 基本設定: 3つの入口のオン/オフ
+        basic = Fold("基本設定", "web/basic", default_open=True)
+        self.row_ext = SetRow("インターネット", "家の外のスマホ・友達からも、HTTPS(鍵マーク)で使えます。", self.external.enabled)
+        self.row_ts = SetRow("Tailscale", "ポートを開けられないときに。Tailscale(無料・アカウントが要ります)を通して使います。", self.ts_sw)
+        basic.body.addWidget(
+            SetPanel(
+                [
+                    SetRow("LAN", "同じ Wi-Fi のスマホ・PC のブラウザやアプリから MCSM を使えます。", self.enabled),
+                    self.row_ext,
+                    self.row_ts,
+                ]
+            )
+        )
+        self.lan_note = _lb("インターネットと Tailscale は、LAN をオンにすると使えます。", "Muted")
+        basic.body.addWidget(self.lan_note)
+        v.addWidget(basic)
+        # 2. LAN
+        self.lan_fold = Fold("LAN", "web/lan", default_open=True)
+        self.lan_fold.body.addWidget(SetPanel([SetRow("ポート", "Web版の入口(TCP)。", self.port), self.fw_row]))
         self.addr_card = QFrame()
         self.addr_card.setObjectName("ClientCard")
         self.addr_lay = QHBoxLayout(self.addr_card)
         self.addr_lay.setContentsMargins(16, 12, 16, 12)
         self.addr_lay.setSpacing(18)
-        v.addWidget(self.addr_card)
-        # インターネットから使う(HTTPS)
-        from .web_external_ui import ExternalSection
-
-        self.external = ExternalSection(ctl)
-        v.addSpacing(6)
-        v.addWidget(self.external)
-        v.addSpacing(6)
-        from .tailscale_ui import TailscaleSection
-
-        self.tailscale = TailscaleSection(ctl)
-        v.addWidget(self.tailscale)
-        v.addSpacing(6)
-        # アカウント
-        hd = QHBoxLayout()
-        hd.addWidget(_lb("アカウント", "H2"))
-        hd.addStretch(1)
-        self.invite_btn = QPushButton("+ 招待リンクを作る")
-        self.invite_btn.setObjectName("Primary")
-        self.invite_btn.clicked.connect(self._invite)
-        hd.addWidget(self.invite_btn)
-        v.addLayout(hd)
-        self.acc_lay = QVBoxLayout()
-        self.acc_lay.setSpacing(10)
-        v.addLayout(self.acc_lay)
-        v.addWidget(_lb("ログインしている端末", "H2"))
-        self.dev_box = QVBoxLayout()
-        v.addLayout(self.dev_box)
+        self.lan_fold.body.addWidget(self.addr_card)
+        v.addWidget(self.lan_fold)
+        # 3. インターネット(HTTPS)
+        self.ext_fold = Fold("インターネット", "web/internet")
+        self.ext_fold.body.addWidget(self.external)
+        self.ext_fold.setVisible(False)  # オンだと分かってから出す
+        v.addWidget(self.ext_fold)
+        # 4. Tailscale
+        self.ts_fold = Fold("Tailscale", "web/tailscale")
+        self.ts_fold.body.addWidget(self.tailscale)
+        self.ts_fold.setVisible(False)
+        v.addWidget(self.ts_fold)
         v.addStretch(1)
         self.setWidget(body)
 
     # ---- 読み込み ----
     def load(self) -> None:
         self.ctl.call("GET", "/web/config", on=self._got_config)
-        self.ctl.call("GET", "/web/overview", on=self._got_overview)
         self.ctl.call("GET", "/web/firewall", on=self._got_fw, on_err=lambda _e: None)
         self.external.load()
         self.external.load_fw()
@@ -330,7 +334,11 @@ class WebTab(QScrollArea):
         inner.setSpacing(18)
         addrs = d.get("addresses") or []
         on = bool(d.get("running"))
-        self.invite_btn.setEnabled(on)
+        lan = bool(d.get("enabled"))
+        self.lan_fold.setVisible(lan)
+        self.lan_note.setVisible(not lan)
+        for row in (self.row_ext, self.row_ts):
+            row.setEnabled(lan)  # LAN を切ると、インターネットと Tailscale も止まる
         if on and addrs:
             inner.addWidget(qr_label(addrs[0] + "/"))
         cv = QVBoxLayout()
@@ -367,62 +375,24 @@ class WebTab(QScrollArea):
         cv.addStretch(1)
         inner.addLayout(cv, 1)
 
-    def _got_overview(self, d: dict) -> None:
-        self.overview = d
-        for lay in (self.acc_lay, self.dev_box):
-            while lay.count():
-                it = lay.takeAt(0)
-                if it.widget():
-                    it.widget().deleteLater()
-        if not d["accounts"]:
-            self.acc_lay.addWidget(
-                _lb("まだアカウントがありません。「+ 招待リンクを作る」から、自分や友達のアカウントを作れます。", "Muted")
-            )
-        for a in d["accounts"]:
-            self.acc_lay.addWidget(self._acc_card(a))
-        rows = []
-        for dv in d["devices"]:
-            b = QPushButton("外す")
-            b.clicked.connect(lambda _=False, x=dv: self._remove_device(x))
-            last = "ログアウト中 ・ " if not dv.get("session", True) else ""
-            rows.append(SetRow(dv["label"], f"{dv['account']} ・ {last}最後に使った: {_ago(dv['last_seen'])} ・ {dv['ip']}", b))
-        if rows:
-            self.dev_box.addWidget(SetPanel(rows))
-        else:
-            self.dev_box.addWidget(_lb("ありません。", "Muted"))
+    # ---- インターネット・Tailscale のオン/オフ ----
+    def _ext_state(self, on: bool) -> None:
+        self.ext_fold.setVisible(on)
 
-    def _acc_card(self, a: dict) -> QFrame:
-        f = QFrame()
-        f.setObjectName("ClientCard")
-        h = QHBoxLayout(f)
-        h.setContentsMargins(16, 12, 16, 12)
-        h.setSpacing(14)
-        b = QLabel(a["name"][:1].upper())
-        b.setFixedSize(40, 40)
-        b.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        b.setStyleSheet(f"background:{ROLE_COLOR[a['role']]};color:white;border-radius:8px;font-weight:bold;font-size:14pt")
-        h.addWidget(b)
-        v = QVBoxLayout()
-        v.setSpacing(2)
-        t = QHBoxLayout()
-        t.setSpacing(8)
-        t.addWidget(_lb(a["name"], "RowTitle"))
-        p = StatePill()
-        p.set_state("RUNNING")
-        p.setText(a["role_label"])
-        t.addWidget(p)
-        t.addStretch(1)
-        v.addLayout(t)
-        sv = "すべて" if a["servers"] == "*" else ("・".join(a["servers"]) or "なし")
-        v.addWidget(_lb(f"サーバー: {sv}  ・  端末 {a['devices']}台", "RowDesc"))
-        h.addLayout(v, 1)
-        ed = QPushButton("編集")
-        ed.clicked.connect(lambda: self._edit(a))
-        rm = QPushButton("削除")
-        rm.clicked.connect(lambda: self._delete(a))
-        h.addWidget(ed)
-        h.addWidget(rm)
-        return f
+    def _ts_state(self, tail: bool, funnel: bool) -> None:
+        self.ts_sw.blockSignals(True)
+        self.ts_sw.setChecked(tail or funnel)
+        self.ts_sw.blockSignals(False)
+        self.ts_fold.setVisible(tail or funnel or self.ts_sw.isChecked())
+
+    def _set_ts(self, on: bool) -> None:
+        self.ts_fold.setVisible(on)
+        if on:
+            self.ts_fold.set_open(True)
+            self.tailscale.sw_tail.setChecked(True)  # まずは「Tailscale の中から」
+        else:
+            for sw in (self.tailscale.sw_funnel, self.tailscale.sw_tail):
+                sw.setChecked(False)
 
     # ---- 操作 ----
     def _set_enabled(self, on: bool) -> None:
@@ -444,88 +414,6 @@ class WebTab(QScrollArea):
         QMessageBox.warning(self, "Web版", getattr(e, "message", str(e)))
         self.load()
 
-    def _invite(self) -> None:
-        self.ctl.call("POST", "/web/invites", {}, on=self._show_invite, on_err=self._err)
-
-    def _show_invite(self, d: dict) -> None:
-        url = (d.get("urls") or [""])[0]
-        dlg = QDialog(self)
-        dlg.setWindowTitle("招待リンク")
-        dlg.setMinimumWidth(560)
-        v = QVBoxLayout(dlg)
-        v.setContentsMargins(24, 20, 24, 20)
-        v.setSpacing(12)
-        v.addWidget(_lb("招待リンク", "H2"))
-        h = QHBoxLayout()
-        h.addWidget(qr_label(url, 170))
-        iv = QVBoxLayout()
-        link = QLineEdit(url)
-        link.setReadOnly(True)
-        iv.addWidget(link)
-        iv.addWidget(
-            _lb(
-                "相手に送るか、QR を読んでもらってください。開くと、名前とパスワードを決めてアカウントを作る画面になります。"
-                "作ったあと、この PC で「許可」すると使えるようになります。\n・24時間・1人だけ使えます\n"
-                + (
-                    "・家の外からも開けます(インターネット用のアドレス)"
-                    if d.get("internet")
-                    else "・同じ Wi-Fi の中からだけ開けます(スマホのモバイルデータ・ゲスト用 Wi-Fi ではつながりません)"
-                ),
-                "RowDesc",
-            )
-        )
-        cp = QPushButton("リンクをコピー")
-        cp.clicked.connect(lambda: (QGuiApplication.clipboard().setText(url), self.ctl.toast("コピーしました")))
-        iv.addWidget(cp)
-        iv.addStretch(1)
-        h.addLayout(iv, 1)
-        v.addLayout(h)
-        r = QHBoxLayout()
-        r.addStretch(1)
-        c = QPushButton("閉じる")
-        c.clicked.connect(dlg.accept)
-        r.addWidget(c)
-        v.addLayout(r)
-        self.invite_dialog = dlg
-        dlg.show()
-
-    def _edit(self, a: dict) -> None:
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f"{a['name']} を編集")
-        dlg.setMinimumWidth(600)
-        v = QVBoxLayout(dlg)
-        v.setContentsMargins(24, 20, 24, 20)
-        v.addWidget(_lb(f"{a['name']} を編集", "H2"))
-        box = RoleServersBox(list(self.ctl.servers), a["role"], a["servers"])
-        v.addWidget(box)
-        r = QHBoxLayout()
-        r.addStretch(1)
-        c = QPushButton("キャンセル")
-        c.clicked.connect(dlg.reject)
-        ok = QPushButton("保存")
-        ok.setObjectName("Primary")
-        ok.clicked.connect(dlg.accept)
-        r.addWidget(c)
-        r.addWidget(ok)
-        v.addLayout(r)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            role, servers = box.value()
-            self.ctl.call(
-                "PUT", f"/web/accounts/{a['id']}", {"role": role, "servers": servers}, on=lambda _d: self.load(), on_err=self._err
-            )
-
-    def _delete(self, a: dict) -> None:
-        if (
-            QMessageBox.question(self, "アカウントを削除", f"{a['name']} を削除します。この人のすべての端末からも入れなくなります。")
-            == QMessageBox.StandardButton.Yes
-        ):
-            self.ctl.call("DELETE", f"/web/accounts/{a['id']}", on=lambda _d: self.load(), on_err=self._err)
-
-    def _remove_device(self, d: dict) -> None:
-        if QMessageBox.question(
-            self, "端末を外す", f"{d['account']} の {d['label']} を外します。この端末はもう一度ログインと許可が必要になります。"
-        ) == (QMessageBox.StandardButton.Yes):
-            self.ctl.call("DELETE", f"/web/devices/{d['id']}", on=lambda _d: self.load(), on_err=self._err)
 
 
 def _ago(t: float) -> str:
