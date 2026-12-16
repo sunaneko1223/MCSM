@@ -166,7 +166,7 @@ class RemotePage(QWidget):
         self.web_tab = WebTab(ctl)
         from .android_tab import AndroidTab
 
-        self.android_tab = AndroidTab()
+        self.android_tab = AndroidTab(ctl)
         from .discord_tab import DiscordTab
 
         self.discord_tab = DiscordTab(ctl)
@@ -187,6 +187,8 @@ class RemotePage(QWidget):
                 self.load_log()
         elif i == 1:
             self.web_tab.load()
+        elif i == 2:
+            self.android_tab.load()
         elif i == 3:
             self.discord_tab.load()
         elif i == 4 and hasattr(self.account_tab, "load"):
