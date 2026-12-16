@@ -1319,6 +1319,11 @@ def create_app(
         webauth.set_password(aid, body.password)
         return {"ok": True}
 
+    @app.delete("/api/v1/web/bans/{bid}", dependencies=[r])
+    async def web_unban(bid: str):
+        webauth.unban(bid)
+        return {"ok": True}
+
     @app.delete("/api/v1/web/devices/{did}", dependencies=[r])
     async def web_device_delete(did: str):
         webauth.delete_device(did)

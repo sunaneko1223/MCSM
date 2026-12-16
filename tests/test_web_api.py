@@ -63,3 +63,42 @@ def test_admin_grants_need_pc(method, path, body, blocked) -> None:
 
 def test_market_search_needs_admin() -> None:
     assert web_api.rule_for("GET", "/servers/a/market/search")[0] == web_api.ADMIN
+
+
+def _web(tmp_path, ip="8.8.4.4", remote=True):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from mcsm.core.webauth import WebAuth
+
+    auth = WebAuth(tmp_path / "auth")
+    app = web_api.create_web_app(FastAPI(), "t", auth, object(), tmp_path, remote=remote)
+    return auth, TestClient(app, client=(ip, 1234))
+
+
+def _banned_friend(auth, ip="8.8.4.4", hw="hw1"):
+    tok, p = auth.signup(auth.create_invite(), "friend", "correct-horse", "MCSM-Android", ip, None, hw)
+    auth.decide(p["id"], True)
+    auth.ban_account(p["account"], ip_ban=True, discord_ids=[])
+    return tok
+
+
+def test_banned_ip_is_refused_everywhere(tmp_path) -> None:
+    auth, c = _web(tmp_path)
+    _banned_friend(auth)
+    assert c.get("/web/api/auth/status").status_code == 403
+    assert c.get("/").status_code == 403
+
+
+def test_invite_check_returns_pc_id_and_refuses_banned_device(tmp_path) -> None:
+    auth, c = _web(tmp_path, ip="192.168.1.5")
+    tok = _banned_friend(auth, ip="192.168.1.5")
+    inv = auth.create_invite()
+    r = c.get(f"/web/api/auth/invite/{inv}")
+    assert r.status_code == 200 and r.json()["pc_id"] == auth.pc_id()
+    r = c.get(f"/web/api/auth/invite/{inv}", headers={web_api.HW_HEADER: "hw1"})
+    assert r.status_code == 403 and r.json()["error"] == "banned"
+    c.cookies.set(web_api.COOKIE, tok)
+    r = c.post("/web/api/auth/signup", json={"invite": inv, "name": "again", "password": "correct-horse"},
+               headers={"x-mcsm": "1"})  # fmt: skip
+    assert r.status_code == 403 and r.json()["error"] == "banned"

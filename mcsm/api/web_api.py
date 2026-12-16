@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from ..core.webauth import AuthError, WebAuth, can_see
 
 COOKIE = "mcsm_dev"
+HW_HEADER = "x-mcsm-device"  # アプリの端末の印(BAN 用。PC ごとに違う値)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_WORLD_UPLOAD = 2 * 1024 * 1024 * 1024  # ワールドは大きいので別の上限
@@ -186,8 +187,13 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     def user(req) -> dict | None:
         return auth.session(req.cookies.get(COOKIE), client_ip(req))
 
+    def hw(req) -> str:
+        return req.headers.get(HW_HEADER, "")[:64]
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        if auth.is_banned_ip(client_ip(request)):
+            return err("banned", "この接続は BAN されています", 403)
         # 別のサイトからの書き込み(CSRF)を防ぐ: 書き込みには MCSM の画面だけが付ける印が要る
         if request.url.path.startswith("/web/api/") and request.method not in ("GET", "HEAD") and request.headers.get("x-mcsm") != "1":
             return err("csrf", "この操作は MCSM の画面からだけできます", 403)
@@ -229,7 +235,11 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     async def invite_check(tok: str, request: Request):
         if not remote and not is_lan(client_ip(request)):
             return err("lan_only", "招待リンクは、PC と同じ Wi-Fi の中からだけ開けます", 403)
-        return {"ok": auth.invite_ok(tok), "pc": service.pc_name() if hasattr(service, "pc_name") else ""}
+        try:
+            ok = auth.invite_ok(tok, request.cookies.get(COOKIE), hw(request))
+        except AuthError as e:
+            return err(e.code, e.message, 403)
+        return {"ok": ok, "pc": service.pc_name() if hasattr(service, "pc_name") else "", "pc_id": auth.pc_id()}
 
     async def body(request: Request) -> dict:
         raw = await read_limited(request, MAX_AUTH_BODY)
@@ -255,9 +265,11 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                 str(d.get("password", "")),
                 request.headers.get("user-agent", "")[:300],
                 ip,
+                request.cookies.get(COOKIE),
+                hw(request),
             )
         except AuthError as e:
-            return err(e.code, e.message)
+            return err(e.code, e.message, 403 if e.code == "banned" else 400)
         resp = JSONResponse({"state": "pending", "code": p["code"], "kind": p["kind"], "expires": p["expires"]})
         set_cookie(resp, request, tok)
         return resp
@@ -273,6 +285,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                 request.cookies.get(COOKIE),
                 request.headers.get("user-agent", "")[:300],
                 client_ip(request),
+                hw(request),
             )
         except AuthError as e:
             return err(e.code, e.message, 429 if e.code == "locked" else 400)
@@ -601,6 +614,9 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     # ---------- お知らせ ----------
     @app.websocket("/web/api/events")
     async def events(ws: WebSocket):
+        if auth.is_banned_ip(client_ip(ws)):
+            await ws.close(code=4403)
+            return
         # ほかのサイト(同じ PC の別のポートなど)からつながれないように、MCSM の画面からだけ受ける
         origin = ws.headers.get("origin")
         if origin and origin.split("://", 1)[-1] != ws.headers.get("host", ""):
