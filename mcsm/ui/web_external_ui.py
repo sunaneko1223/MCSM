@@ -31,21 +31,12 @@ from PySide6.QtWidgets import (
 from . import theme
 from .app_settings import SetPanel, SetRow
 from .widgets import Switch
+from .widgets import wrap_label as _lb
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
 
 OK, WARN, BAD = theme.ACCENT, theme.WARN, theme.DANGER
-
-
-def _lb(text: str = "", obj: str | None = None, color: str | None = None) -> QLabel:
-    lb = QLabel(text)
-    lb.setWordWrap(True)
-    if obj:
-        lb.setObjectName(obj)
-    if color:
-        lb.setStyleSheet(f"color:{color}")
-    return lb
 
 
 def _card() -> tuple[QFrame, QVBoxLayout]:

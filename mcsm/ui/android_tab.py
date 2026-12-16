@@ -4,17 +4,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+
+from .widgets import wrap_label as _lb
 
 RELEASES = "https://github.com/sunaneko1223/MCSM-Android/releases/latest"
-
-
-def _lb(text: str, obj: str | None = None) -> QLabel:
-    lb = QLabel(text)
-    lb.setWordWrap(True)
-    if obj:
-        lb.setObjectName(obj)
-    return lb
 
 
 class AndroidTab(QWidget):

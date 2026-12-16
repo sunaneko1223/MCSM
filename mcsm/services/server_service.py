@@ -1368,6 +1368,7 @@ class ServerService:
             p["status"] = self.ports.status_of(name, p["port"], p["proto"])
         fw = await self._fw_status(m, lst, fresh=fresh)
         ip6 = await _asyncio.to_thread(_global_ipv6)
+        helper = await _asyncio.to_thread(self.helper_ok)  # schtasks を呼ぶことがあるので別のスレッドで
         return {
             "upnp": cfg["upnp"],
             "families": cfg["families"],
@@ -1380,7 +1381,7 @@ class ServerService:
             "public": self.public_addresses(name),
             "running": m.state is State.RUNNING,
             "external": self._ext_check.get(name),
-            "firewall": {**fw, "auto": cfg["fw_auto"] and self.helper_ok(), "helper": self.helper_ok()},
+            "firewall": {**fw, "auto": cfg["fw_auto"] and helper, "helper": helper},
             "protos": list(portfwd.PROTOS),
         }
 
@@ -1962,7 +1963,14 @@ class ServerService:
         }
 
     def list_servers(self) -> list[dict]:
-        return [self.describe(n) for n in self._managers]
+        # 別のスレッドから呼ばれるので、一覧を写してから回す(途中で追加・削除されても落ちない)
+        out = []
+        for n in list(self._managers):
+            try:
+                out.append(self.describe(n))
+            except ServiceError:
+                continue  # 回している間に消えたサーバー
+        return out
 
     def console_tail(self, name: str, lines: int = 500) -> dict:
         """コンソールの過去ログ。止まっていれば「前回の起動のログ」の印を付ける(設計書 16-5)。

@@ -214,6 +214,9 @@ class MainWindow(QMainWindow):
         self._poll.start(2000)
         self._really_quit = False
         self._first_open_done = False
+        self._list_dirty = False  # 一覧を見ていない間に変わったら、次に開いたとき作り直す
+        self._poll_n = 0
+        self._pix_cache: dict[str, tuple] = {}
         install_no_wheel(QApplication.instance())  # 選択肢・数字の欄はホイールで変えない(設計書 18-1)
         install_jp_buttons(QApplication.instance())  # 確認の「Yes/No」を「はい/いいえ」に
         self._build_tray()
@@ -681,6 +684,9 @@ class MainWindow(QMainWindow):
         key = {PAGE_LIST: "list", PAGE_DETAIL: "detail", PAGE_SETTINGS: "settings", PAGE_REMOTE: "remote"}[page]
         self.rail[key].setChecked(True)
         if page == PAGE_LIST and hasattr(self, "servers"):
+            if self._list_dirty:
+                self._list_dirty = False
+                self.list_page.refresh()
             self.call("GET", "/servers", on=self._got_servers_if_changed, on_err=lambda _e: None)
 
     def toast(self, text: str, ms: int = 2500) -> None:
@@ -726,10 +732,19 @@ class MainWindow(QMainWindow):
 
         d = (self.servers.get(name) or {}).get("dir")
         p = Path(d) / "server-icon.png" if d else None
-        pm = QPixmap(str(p)) if p and p.is_file() else QPixmap()
+        try:
+            key = (str(p), p.stat().st_mtime_ns) if p else None
+        except OSError:
+            key = None
+        hit = self._pix_cache.get(name)
+        if hit and hit[0] == key:
+            return hit[1]  # 同じ画像なら読み直さない(2秒ごとに呼ばれる)
+        pm = QPixmap(str(p)) if key else QPixmap()
         if pm.isNull():
             pm = QPixmap(str(theme.ASSETS / "icon.png"))
-        return pm.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        pm = pm.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        self._pix_cache[name] = (key, pm)
+        return pm
 
     def _dot_icon(self, color: str):
         from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
@@ -812,6 +827,7 @@ class MainWindow(QMainWindow):
 
     def _got_servers(self, items: list[dict]) -> None:
         self.servers = {s["name"]: s for s in items}
+        self._list_dirty = False  # 下で作り直す
         for i in reversed(range(self.tabbar.count())):  # 消えたサーバーのタブを閉じる
             if self.tabbar.tabData(i) not in self.servers:
                 self.tabbar.removeTab(i)
@@ -826,20 +842,33 @@ class MainWindow(QMainWindow):
         self.detail_page.show_server(self.current_server())
         self._update_tray()
 
-    _LIST_KEYS = ("name", "dir", "missing", "state", "port", "description", "has_icon", "xmx_mb")
+    _LIST_KEYS = ("name", "dir", "missing", "state", "port", "description", "has_icon", "xmx_mb", "last_exit_code")
+
+    def _list_key(self, s: dict | None) -> tuple:
+        return tuple((s or {}).get(k) for k in self._LIST_KEYS)
 
     def _got_servers_if_changed(self, items: list[dict]) -> None:
-        def key(ss) -> list:
-            return [tuple(s.get(k) for k in self._LIST_KEYS) for s in ss]
-
-        if key(items) != key(self.servers.values()):
+        if [self._list_key(s) for s in items] != [self._list_key(s) for s in self.servers.values()]:
             self._got_servers(items)
+            return
+        for s in items:  # 並びや状態は同じ: メモリの数字だけ書き換える
+            old = self.servers.get(s["name"])
+            self.servers[s["name"]] = s
+            if old is not None and old.get("mem_mb") != s.get("mem_mb"):
+                self.list_page.update_mem(s)
 
     def _got_one(self, s: dict) -> None:
+        old = self.servers.get(s["name"])
         self.servers[s["name"]] = s
         self._update_tab(s["name"])
         self._update_tray()
-        self.list_page.refresh()
+        if self._list_key(old) != self._list_key(s):
+            if self.stack.currentIndex() == PAGE_LIST:
+                self.list_page.refresh()
+            else:
+                self._list_dirty = True
+        elif old is not None and old.get("mem_mb") != s.get("mem_mb"):
+            self.list_page.update_mem(s)
         if self.detail_page.name == s["name"]:
             self.detail_page.refresh()
 
@@ -939,20 +968,22 @@ class MainWindow(QMainWindow):
                 self.detail_page.append_logs(batch)
 
     def _poll_stats(self) -> None:
-        name = self.detail_page.name
-        visible = self.stack.currentIndex() in (PAGE_DETAIL, PAGE_LIST)
-        if not visible:
-            return
-        if self.stack.currentIndex() == PAGE_DETAIL:
-            self.call("GET", "/system", on=self._got_system, on_err=lambda _e: None)
-        else:
-            # 一覧を見ている間は、フォルダを消した・アイコンを変えたなども反映する
+        if not self.isVisible() or self.isMinimized():
+            return  # トレイにしまっている・最小化している間は取りに行かない(状態の変化はお知らせで届く)
+        page = self.stack.currentIndex()
+        if page == PAGE_LIST:
+            # 一覧の /servers に CPU・メモリも入っているので1回で足りる。フォルダを消した・アイコンを変えたなども反映する
             self.call("GET", "/servers", on=self._got_servers_if_changed, on_err=lambda _e: None)
-        targets = [n for n, s in self.servers.items() if s["state"] in RUNNING_LIKE]
-        for n in targets:
-            self.call("GET", f"/servers/{n}", on=self._got_one, on_err=lambda _e: None)
-        if name and name not in targets:
-            self.detail_page.refresh_stats()
+        elif page == PAGE_DETAIL:
+            self.call("GET", "/system", on=self._got_system, on_err=lambda _e: None)
+            self._poll_n += 1
+            if self._poll_n % 5 == 0:  # ほかのサーバーの状態も、お知らせを取りこぼしたとき用に10秒ごとに確かめる
+                self.call("GET", "/servers", on=self._got_servers_if_changed, on_err=lambda _e: None)
+            name = self.detail_page.name
+            if name and (self.servers.get(name) or {}).get("state") in RUNNING_LIKE:
+                self.call("GET", f"/servers/{name}", on=self._got_one, on_err=lambda _e: None)
+            elif name:
+                self.detail_page.refresh_stats()
 
     def _got_system(self, d: dict) -> None:
         self.system = d

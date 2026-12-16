@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .download import Cancelled, DownloadError, download
 from .sources import SourceError, _get_json
+from .ziputil import dir_size
 
 ADOPTIUM_API = os.environ.get("MCSM_ADOPTIUM_API", "https://api.adoptium.net")
 VENDOR = "Eclipse Temurin"
@@ -146,17 +147,6 @@ def install(
         lock.release()
 
 
-def _size(d: Path) -> int:
-    total = 0
-    for p in d.rglob("*"):
-        try:
-            if p.is_file() and not p.is_symlink():
-                total += p.stat().st_size
-        except OSError:
-            pass
-    return total
-
-
 def info(d: Path) -> dict:
     meta = json.loads((d / META).read_text(encoding="utf-8"))
     exe = _java_in(d)
@@ -166,7 +156,7 @@ def info(d: Path) -> dict:
         "version": meta.get("version", ""),
         "dir": str(d),
         "path": str(exe) if exe else "",
-        "size": _size(d),
+        "size": dir_size(d),
     }
 
 

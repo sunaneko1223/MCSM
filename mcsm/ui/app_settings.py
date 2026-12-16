@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from ..version import __version__
 from . import theme
 from .widgets import Switch
+from .widgets import wrap_label as _lb
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -61,14 +62,6 @@ LOGO_OWNERS = (
     ("PowerNukkitX", "PowerNukkitX"),
     ("WaterdogPE", "WaterdogPE"),
 )
-
-
-def _lb(text: str, obj: str | None = None) -> QLabel:
-    w = QLabel(text)
-    if obj:
-        w.setObjectName(obj)
-    w.setWordWrap(True)
-    return w
 
 
 class SetRow(QWidget):
