@@ -59,6 +59,7 @@ class ServerListPage(QWidget):
 
     def __init__(self, ctl: MainWindow) -> None:
         super().__init__()
+        self._infos: dict[str, QLabel] = {}  # カード表示のメモリの欄(書き換え用)
         self.ctl = ctl
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 24)
@@ -203,6 +204,7 @@ class ServerListPage(QWidget):
         top.addLayout(names, 1)
         v.addLayout(top)
         info = label(f"ポート {s.get('port') or '—'} ・ メモリ {fmt_mem(s.get('mem_mb'))}", "Muted")
+        self._infos[s["name"]] = info
         v.addWidget(info)
         d = label(s.get("description") or s["dir"], "Muted")
         d.setToolTip(s["dir"])
@@ -232,6 +234,7 @@ class ServerListPage(QWidget):
         self.summary.setText(f"{len(servers)}台 ・ 稼働中 {running}台")
         q = self.search.text().strip().lower()
         shown = [s for s in servers if q in s["name"].lower()]
+        self._infos = {}
         while self.grid.count():
             it = self.grid.takeAt(0)
             old = it.widget()
@@ -282,6 +285,17 @@ class ServerListPage(QWidget):
         self.table.setVisible(bool(servers) and self.view == "list")
         self.grid_area.setVisible(bool(servers) and self.view == "grid")
         self.empty.setVisible(not servers)
+
+    def update_mem(self, s: dict) -> None:
+        """メモリの数字だけを書き換える(2秒ごとに一覧を全部作り直すと重いので)。"""
+        text = fmt_mem(s.get("mem_mb"))
+        for r in range(self.table.rowCount()):
+            it = self.table.item(r, 1)
+            if it is not None and it.text() == s["name"]:
+                self.table.setItem(r, 3, QTableWidgetItem(text))
+        info = self._infos.get(s["name"])
+        if info is not None:
+            info.setText(f"ポート {s.get('port') or '—'} ・ メモリ {text}")
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)

@@ -17,6 +17,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from .ziputil import dir_size
+
 TYPES = {"resource": "resource_packs", "behavior": "behavior_packs"}
 WORLD_FILE = {"resource": "world_resource_packs.json", "behavior": "world_behavior_packs.json"}
 EXTS = (".mcpack", ".mcaddon", ".zip")
@@ -136,17 +138,6 @@ def read_manifest(pack: Path) -> dict | None:
     }
 
 
-def _dir_size(p: Path) -> int:
-    total = 0
-    for root, _dirs, files in os.walk(p):
-        for f in files:
-            try:
-                total += (Path(root) / f).stat().st_size
-            except OSError:
-                pass
-    return total
-
-
 def _world_entries(world: Path | None, kind: str) -> list[dict]:
     if world is None:
         return []
@@ -183,7 +174,7 @@ def list_packs(server_dir: Path, world: Path | None) -> dict[str, list[dict]]:
                 {
                     "file": p.name,
                     "enabled": info["uuid"] in enabled,
-                    "size": _dir_size(p),
+                    "size": dir_size(p),
                     "name": info["name"],
                     "version": ".".join(map(str, info["version"])),
                     "description": info["description"] + (f" ・ ⚠ {info['warn']}" if info["warn"] else ""),

@@ -523,7 +523,8 @@ def create_app(
 
     @app.get("/api/v1/servers", dependencies=[r])
     async def list_servers():
-        return service.list_servers()
+        # サーバーごとに設定ファイルを読むので、ほかの通信を止めないよう別のスレッドで
+        return await asyncio.to_thread(service.list_servers)
 
     @app.post("/api/v1/servers", dependencies=[r])
     async def add_server(body: AddServer):
@@ -541,7 +542,7 @@ def create_app(
 
     @app.get("/api/v1/servers/{name}", dependencies=[r])
     async def get_server(name: str):
-        return service.describe(name)
+        return await asyncio.to_thread(service.describe, name)
 
     @app.get("/api/v1/servers/{name}/console", dependencies=[r])
     async def console(name: str, lines: int = 500):

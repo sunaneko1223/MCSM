@@ -61,6 +61,17 @@ def label(text: str = "", obj: str | None = None) -> QLabel:
     return lb
 
 
+def wrap_label(text: str = "", obj: str | None = None, color: str | None = None) -> QLabel:
+    """折り返して表示するラベル。"""
+    lb = QLabel(text)
+    lb.setWordWrap(True)
+    if obj:
+        lb.setObjectName(obj)
+    if color:
+        lb.setStyleSheet(f"color:{color}")
+    return lb
+
+
 class StatePill(QLabel):
     def set_state(self, state: str) -> None:
         self.setText(STATE_LABELS.get(state, state))

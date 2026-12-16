@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -110,6 +111,7 @@ class ServerManager:
         self.online: list[str] = []  # オンラインのプレイヤー(参加順)
         self._save_waiters: list[asyncio.Future] = []  # 「Saved the game」を待つもの
         self._ps: psutil.Process | None = None  # 使用量の計測用
+        self._usage_lock = threading.Lock()
         self.stopped_at: float | None = None  # 最後に止まった時刻(UNIX秒)
         # MCSM が裏で送ったコマンド(TPS の確認など)の返事をコンソールに出さないためのもの。True を返した行は出さない
         self.line_filter = None
@@ -157,6 +159,10 @@ class ServerManager:
         pid = self.pid
         if pid is None:
             return {"cpu": None, "mem_mb": None}
+        with self._usage_lock:  # 2つのスレッドから同時に測ると CPU の値がぶれる
+            return self._usage(pid)
+
+    def _usage(self, pid: int) -> dict:
         try:
             if self._ps is None or self._ps.pid != pid:
                 self._ps = psutil.Process(pid)

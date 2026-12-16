@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from .app_settings import SetPanel, SetRow
 from .widgets import StatePill, Switch
+from .widgets import wrap_label as _lb
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -36,14 +37,6 @@ ROLES = (("admin", "管理者", "すべての操作(サーバーの作成・削�
          ("operator", "オペレーター", "起動・停止・コマンド・プレイヤー管理・バックアップ"),
          ("viewer", "見るだけ", "状態・コンソール・プレイヤー・モニターを見るだけ"))  # fmt: skip
 ROLE_COLOR = {"admin": "#60a5fa", "operator": "#8b5cf6", "viewer": "#64748b"}
-
-
-def _lb(text: str, obj: str | None = None) -> QLabel:
-    lb = QLabel(text)
-    lb.setWordWrap(True)
-    if obj:
-        lb.setObjectName(obj)
-    return lb
 
 
 def qr_label(text: str, px: int = 150) -> QLabel:
