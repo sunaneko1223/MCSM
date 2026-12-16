@@ -148,6 +148,17 @@ class BotTransport:
                 roles.append({"guild": g.name, "id": str(r.id), "name": r.name, "color": f"#{r.color.value:06x}" if r.color.value else ""})
         return {"channels": chans, "roles": roles}
 
+    async def guild_members(self) -> list[dict]:
+        """Discord サーバーの人(Bot は除く)。Gateway の intents は変えず、HTTP で取る
+        (開発者ページで Server Members Intent がオフなら Discord が断る)。"""
+        out = []
+        for g in self.client.guilds:
+            for m in await self.client.http.get_members(g.id, 1000, None):
+                u = m["user"]
+                if not u.get("bot"):
+                    out.append({"id": str(u["id"]), "name": m.get("nick") or u.get("global_name") or u["username"], "guild": g.name})
+        return out
+
     async def send(self, target: str, msg: dict) -> None:
         if not self.client.is_ready():
             return

@@ -46,11 +46,24 @@ _IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:]{3,}\]")
 
 
 def default_cfg() -> dict:
-    return {"enabled": False, "mode": "bot", "token": "", "app_id": "", "servers": {}, "roles": [], "links": []}
+    return {"enabled": False, "mode": "bot", "token": "", "app_id": "", "servers": {}, "roles": [], "members": [], "links": []}
 
 
 def default_server() -> dict:
     return {"notify": "", "chat": "", "console": "", "notify_hook": "", "chat_hook": "", "events": list(EVENTS)}
+
+
+def clean_perm_entry(r: dict) -> dict:
+    """ロール・メンバー共通: できること(view/power/cmd)と、どのサーバーか。"""
+    servers_ = r.get("servers", "*")
+    return {
+        "id": str(r["id"]),
+        "name": str(r.get("name", "")),
+        "view": bool(r.get("view", True)),
+        "power": bool(r.get("power", False)),
+        "cmd": bool(r.get("cmd", False)),
+        "servers": "*" if servers_ == "*" else [str(x) for x in servers_],
+    }
 
 
 def escape_md(text: str) -> str:
@@ -172,6 +185,7 @@ class DiscordBridge:
                 "servers": servers,
                 "kinds": kinds,  # 統合版公式(bds)はチャットをログに出さないので、マイクラ → Discord のチャットは使えない
                 "roles": c["roles"],
+                "members": c["members"],
                 "links": [self._public_link(x) for x in c["links"]],
                 "status": dict(self.status),
                 "events": EVENTS,
@@ -196,6 +210,7 @@ class DiscordBridge:
         app_id: str | None = None,
         servers: dict | None = None,
         roles: list | None = None,
+        members: list | None = None,
     ) -> dict:
         with self._lock:
             c = self.cfg
@@ -221,21 +236,10 @@ class DiscordBridge:
                     s["events"] = [e for e in s["events"] if e in EVENTS]
                     c["servers"][name] = s
             if roles is not None:
-                clean = []
-                for r in roles:
-                    servers_ = r.get("servers", "*")
-                    clean.append(
-                        {
-                            "id": str(r["id"]),
-                            "name": str(r.get("name", "")),
-                            "guild": str(r.get("guild", "")),
-                            "view": bool(r.get("view", True)),
-                            "power": bool(r.get("power", False)),
-                            "cmd": bool(r.get("cmd", False)),
-                            "servers": "*" if servers_ == "*" else [str(x) for x in servers_],
-                        }
-                    )
-                c["roles"] = clean
+                c["roles"] = [clean_perm_entry(r) | {"guild": str(r.get("guild", ""))} for r in roles]
+            if members is not None:
+                # MCSM のアカウントがなくても、Bot のコマンドで操作できる Discord の人
+                c["members"] = [clean_perm_entry(m) for m in members]
             if enabled is not None:
                 c["enabled"] = bool(enabled)
             self._save()
@@ -245,7 +249,7 @@ class DiscordBridge:
         with self._lock:
             if old in self.cfg["servers"]:
                 self.cfg["servers"][new] = self.cfg["servers"].pop(old)
-            for r in self.cfg["roles"]:
+            for r in self.cfg["roles"] + self.cfg["members"]:
                 if isinstance(r["servers"], list):
                     r["servers"] = [new if s == old else s for s in r["servers"]]
             self._save()
@@ -438,10 +442,15 @@ class DiscordBridge:
 
     def perms(self, user: dict, server: str) -> set[str]:
         """この Discord の人が、このサーバーにできること(view/power/cmd)。"""
+        banned = getattr(self.webauth, "is_banned_discord", None)
+        if banned and banned(str(user["id"])):
+            return set()
         got: set[str] = set()
         roles = {str(r) for r in user.get("roles", [])}
-        for r in self.cfg["roles"]:
-            if r["id"] in roles and (r["servers"] == "*" or server in r["servers"]):
+        mine = [r for r in self.cfg["roles"] if r["id"] in roles]
+        mine += [m for m in self.cfg["members"] if m["id"] == str(user["id"])]
+        for r in mine:
+            if r["servers"] == "*" or server in r["servers"]:
                 got |= {p for p in PERMS if r.get(p)}
         acc = self.linked_account(user["id"])
         if acc and acc.get("approved", True) and can_see(acc, server):
@@ -607,6 +616,31 @@ class DiscordBridge:
             self.cfg["links"].append(entry)
             self._save()
         return self._public_link(entry)
+
+    async def guild_members(self) -> dict:
+        """メンバーを足す画面用: Bot が入っている Discord サーバーの人。取れなければ ID を貼ってもらう。"""
+        fn = getattr(self.transport, "guild_members", None)
+        if fn is not None:
+            try:
+                return {"members": await fn()}
+            except Exception as e:  # 権限がない(Server Members Intent がオフ)など
+                log.warning("Discord のメンバーを取れませんでした: %s", e)
+        return {
+            "members": [],
+            "error": "一覧を取れませんでした。Discord の開発者ページで「Server Members Intent」をオンにするか、"
+            "ユーザー ID を貼ってください",
+        }
+
+    def discord_ids_of(self, account_id: str) -> list[str]:
+        return [x["discord_id"] for x in self.cfg["links"] if x["account"] == account_id]
+
+    def forget_users(self, discord_ids: list[str]) -> None:
+        """BAN のとき: メンバーとアカウントのつながりから消す。"""
+        ids = {str(i) for i in discord_ids}
+        with self._lock:
+            self.cfg["members"] = [m for m in self.cfg["members"] if m["id"] not in ids]
+            self.cfg["links"] = [x for x in self.cfg["links"] if x["discord_id"] not in ids]
+            self._save()
 
     def unlink(self, discord_id: str) -> None:
         with self._lock:

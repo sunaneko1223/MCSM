@@ -252,6 +252,7 @@ class DiscordBody(BaseModel):
     token: str | None = None
     servers: dict | None = None
     roles: list | None = None
+    members: list | None = None
 
 
 class DiscordTokenBody(BaseModel):
@@ -351,6 +352,10 @@ class WebOwnerBody(BaseModel):
 
 class WebPasswordBody(BaseModel):
     password: str
+
+
+class WebBanBody(BaseModel):
+    ip: bool = False
 
 
 class PackToggleBody(BaseModel):
@@ -1132,7 +1137,7 @@ def create_app(
             discord_bridge.set_config(token=body.token, app_id=me["id"])
         elif body.token == "":
             discord_bridge.set_config(token="")
-        discord_bridge.set_config(enabled=body.enabled, mode=body.mode, servers=body.servers, roles=body.roles)
+        discord_bridge.set_config(enabled=body.enabled, mode=body.mode, servers=body.servers, roles=body.roles, members=body.members)
         after = (discord_bridge.cfg["enabled"], discord_bridge.cfg["mode"], discord_bridge.cfg["token"])
         if after != before:
             if after[0]:
@@ -1144,6 +1149,10 @@ def create_app(
     @app.post("/api/v1/discord/check", dependencies=[r])
     async def discord_check(body: DiscordTokenBody):
         return await check_token(body.token)
+
+    @app.get("/api/v1/discord/guild-members", dependencies=[r])
+    async def discord_guild_members():
+        return await discord_bridge.guild_members()
 
     @app.get("/api/v1/discord/catalog", dependencies=[r])
     async def discord_catalog():
@@ -1318,6 +1327,13 @@ def create_app(
     async def web_account_password(aid: str, body: WebPasswordBody):
         webauth.set_password(aid, body.password)
         return {"ok": True}
+
+    @app.post("/api/v1/web/accounts/{aid}/ban", dependencies=[r])
+    async def web_ban(aid: str, body: WebBanBody):
+        ids = discord_bridge.discord_ids_of(aid)
+        ban = webauth.ban_account(aid, body.ip, ids)
+        discord_bridge.forget_users(ids)
+        return {"ok": True, "ban": ban}
 
     @app.delete("/api/v1/web/bans/{bid}", dependencies=[r])
     async def web_unban(bid: str):
