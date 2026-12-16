@@ -26,7 +26,7 @@ from cryptography.x509.oid import NameOID
 LE_DIRECTORY = "https://acme-v02.api.letsencrypt.org/directory"
 LE_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory"
 TERMS_URL = "https://letsencrypt.org/repository/"
-USER_AGENT = "MCSM (Minecraft Server Manager)"
+USER_AGENT = "MCSM"
 
 
 class AcmeError(Exception):
