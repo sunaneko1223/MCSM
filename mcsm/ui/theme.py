@@ -101,6 +101,12 @@ QTabWidget > QTabBar::tab:disabled {{ color: #4b5260; }}
 
 QFrame#Card {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 12px; }}
 QFrame#SetPanel {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 12px; }}
+QFrame#Fold {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 12px; }}
+QFrame#Fold QWidget {{ background: transparent; }}
+QFrame#Fold QPushButton {{ background: {CARD}; }}
+QFrame#Fold QPushButton#Primary {{ background: {ACCENT}; color: #06210f; }}
+QFrame#Fold QPushButton#Primary:hover {{ background: #4ee39a; }}
+QToolButton#FoldHead {{ border: none; font-size: 15px; font-weight: 600; padding: 4px 0; }}
 QFrame#SetPanel QWidget {{ background: transparent; }}
 QFrame#SetPanel QPushButton {{ background: {CARD}; }}
 QFrame#SetPanel QPushButton#Primary {{ background: {ACCENT}; color: #06210f; }}

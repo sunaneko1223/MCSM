@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTranslator, Signal
+from PySide6.QtCore import QObject, QRectF, QSettings, QSize, Qt, QTranslator, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QPainter, QTextCharFormat, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -70,6 +70,53 @@ def wrap_label(text: str = "", obj: str | None = None, color: str | None = None)
     if color:
         lb.setStyleSheet(f"color:{color}")
     return lb
+
+
+class Fold(QFrame):
+    """見出しを押すと開け閉めできる枠。開いているかは覚えておく(fold/<key>)。"""
+
+    opened = Signal(bool)
+
+    def __init__(self, title: str, key: str, default_open: bool = False, right: QWidget | None = None) -> None:
+        super().__init__()
+        self.setObjectName("Fold")
+        self._key = f"fold/{key}"
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 10, 16, 10)
+        v.setSpacing(8)
+        head = QHBoxLayout()
+        self._btn = QToolButton()
+        self._btn.setObjectName("FoldHead")
+        self._btn.setText(title)
+        self._btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn.clicked.connect(lambda: self.set_open(not self.is_open()))
+        head.addWidget(self._btn)
+        head.addStretch(1)
+        if right is not None:
+            head.addWidget(right)
+        v.addLayout(head)
+        self._wrap = QWidget()
+        self.body = QVBoxLayout(self._wrap)
+        self.body.setContentsMargins(0, 4, 0, 4)
+        self.body.setSpacing(8)
+        v.addWidget(self._wrap)
+        on = QSettings("MCSM", "MCSM").value(self._key, default_open)
+        self._show(on in (True, "true", "1", 1))
+
+    def is_open(self) -> bool:
+        return not self._wrap.isHidden()
+
+    def _show(self, on: bool) -> None:
+        self._wrap.setVisible(on)
+        self._btn.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+
+    def set_open(self, on: bool) -> None:
+        if on == self.is_open():
+            return
+        self._show(on)
+        QSettings("MCSM", "MCSM").setValue(self._key, on)
+        self.opened.emit(on)
 
 
 class StatePill(QLabel):
