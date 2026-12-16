@@ -104,6 +104,12 @@ class Fold(QFrame):
         on = QSettings("MCSM", "MCSM").value(self._key, default_open)
         self._show(on in (True, "true", "1", 1))
 
+    def title(self) -> str:
+        return self._btn.text()
+
+    def set_title(self, title: str) -> None:
+        self._btn.setText(title)
+
     def is_open(self) -> bool:
         return not self._wrap.isHidden()
 

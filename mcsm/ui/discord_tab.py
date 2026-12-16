@@ -255,13 +255,13 @@ class DiscordTab(QScrollArea):
     def _server_fold(self) -> Fold:
         self.reload_btn = _btn("チャンネルを読み直す")
         self.reload_btn.clicked.connect(self._load_catalog)
-        f = Fold("3. サーバーごとの設定", "discord/servers", default_open=True, right=self.reload_btn)
+        self.srv_fold = Fold("3. サーバーごとの設定", "discord/servers", default_open=True, right=self.reload_btn)
         self.ch_desc = _lb("", "Muted")
-        f.body.addWidget(self.ch_desc)
+        self.srv_fold.body.addWidget(self.ch_desc)
         self.srv_lay = QVBoxLayout()
         self.srv_lay.setSpacing(10)
-        f.body.addLayout(self.srv_lay)
-        return f
+        self.srv_fold.body.addLayout(self.srv_lay)
+        return self.srv_fold
 
     def _who_fold(self) -> Fold:
         self.who_fold = Fold("4. Discord で操作できる人", "discord/who", default_open=True)
@@ -348,6 +348,8 @@ class DiscordTab(QScrollArea):
         self.invite.setEnabled(bool(d.get("invite_url")))
         self.bot_fold.setVisible(bot)
         self.who_fold.setVisible(bot)
+        # Webhook のときは「2. Bot」がないので、見えている枠だけで番号を振り直す
+        self.srv_fold.set_title(f"{3 if bot else 2}. サーバーごとの設定")
         self.reload_btn.setVisible(bot)
         self._render_who()
         if bot and (first or not self.catalog.get("channels")):

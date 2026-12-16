@@ -75,3 +75,11 @@ def test_member_names_are_plain_text(qapp) -> None:
     t._got(_info(members=[{"id": "1", "name": "<b>x</b>", "view": True, "power": False, "cmd": False, "servers": "*"}]))
     labels = [lb for lb in t.findChildren(QLabel) if "<b>x</b>" in lb.text()]
     assert labels and all(lb.textFormat().name == "PlainText" for lb in labels)
+
+
+def test_fold_numbers_follow_mode(qapp) -> None:
+    t = DiscordTab(Ctl())
+    t._got(_info(mode="webhook"))
+    assert t.srv_fold.title().startswith("2.")
+    t._got(_info())
+    assert t.bot_fold.title().startswith("2.") and t.srv_fold.title().startswith("3.") and t.who_fold.title().startswith("4.")
