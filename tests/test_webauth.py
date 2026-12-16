@@ -239,3 +239,18 @@ def test_ban_counts_each_device_once(tmp_path) -> None:
     a = WebAuth(tmp_path)
     _, aid = _friend(a, hw="hw1")
     assert a.ban_account(aid, ip_ban=False, discord_ids=[])["device_count"] == 1
+
+
+def test_ip_ban_skips_home_ip_and_ips_others_use(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    a.create_owner("boss", "correct-horse")
+    # 家の Wi-Fi から外のアドレスで開く(ヘアピン NAT)と、家の外向きの IP が記録される
+    _, aid = _friend(a, ip="8.8.4.4")
+    tok, p = a.signup(a.create_invite(), "other", "correct-horse", "MCSM-Android", "1.1.1.1", None, "")
+    a.decide(p["id"], True, "operator", [])
+    _, p2 = a.signup(a.create_invite(), "third", "correct-horse", "MCSM-Android", "9.9.9.9", None, "")
+    a.decide(p2["id"], True, "operator", [])
+    tok3, p3 = a.signup(a.create_invite(), "bad", "correct-horse", "MCSM-Android", "9.9.9.9", None, "")
+    a.decide(p3["id"], True, "operator", [])
+    assert a.ban_account(aid, ip_ban=True, discord_ids=[], keep_ips=["8.8.4.4"])["ips"] == []
+    assert a.ban_account(p3["account"], ip_ban=True, discord_ids=[])["ips"] == []

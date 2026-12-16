@@ -429,6 +429,13 @@ class WebAuth:
     def owner_id(self) -> str | None:
         return next((a["id"] for a in self.data["accounts"] if a.get("owner")), None)
 
+    def touches_owner(self, kind: str, item_id: str) -> bool:
+        """Web の管理者が、オーナーの端末(devices)・許可待ち(pending)に手を出そうとしていないか。"""
+        with self._lock:
+            oid = self.owner_id()
+            items = self.data["devices"] if kind == "devices" else self.data["pending"]
+            return oid is not None and any(x["id"] == item_id and x["account"] == oid for x in items)
+
     def _acc(self, account_id: str) -> dict:
         acc = next((a for a in self.data["accounts"] if a["id"] == account_id and a["approved"]), None)
         if acc is None:
@@ -524,18 +531,21 @@ class WebAuth:
         if self.is_banned_device(device_token, hw):
             raise AuthError("banned", "この端末は BAN されています")
 
-    def ban_account(self, account_id: str, ip_ban: bool, discord_ids: list[str]) -> dict:
-        """アカウントを消し、その人の端末(と、選べば家の外の IP)を締め出す。"""
+    def ban_account(self, account_id: str, ip_ban: bool, discord_ids: list[str], keep_ips=()) -> dict:
+        """アカウントを消し、その人の端末(と、選べば家の外の IP)を締め出す。
+        keep_ips(この PC の外向きの IP)と、ほかの人の端末も使っている IP は BAN しない
+        (家の Wi-Fi から外のアドレスで開くと家の IP が記録される・同じ回線を使う人がいる)。"""
         with self._lock:
             acc = self._acc(account_id)
             self._not_owner(acc)
             devs = [d for d in self.data["devices"] if d["account"] == account_id]
+            shared = set(keep_ips) | {d["ip"] for d in self.data["devices"] if d["account"] != account_id}
             ban = {
                 "id": secrets.token_hex(6),
                 "name": acc["name"],
                 "devices": [d["hash"] for d in devs],
                 "hw": sorted({d["hw"] for d in devs if d.get("hw")}),
-                "ips": sorted({d["ip"] for d in devs if is_internet(d["ip"])}) if ip_ban else [],
+                "ips": sorted({d["ip"] for d in devs if is_internet(d["ip"]) and d["ip"] not in shared}) if ip_ban else [],
                 "discord": [str(i) for i in discord_ids],
                 "at": self.clock(),
             }

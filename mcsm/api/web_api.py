@@ -296,6 +296,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     @app.get("/web/api/auth/status")
     async def status(request: Request):
         st = auth.status(request.cookies.get(COOKIE))
+        st["pc_id"] = auth.pc_id()  # アプリがログインの前に覚えて、端末の印(BAN 用)に使う
         if st["state"] == "ok":
             st["pc"] = service.pc_name() if hasattr(service, "pc_name") else ""
             st["api"] = 1  # スマホのアプリが、PC の MCSM の新しさを見るため
@@ -409,6 +410,9 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             target = auth.account(mt.group(1))
             if target is not None and target.get("role") == "admin":
                 return err("pc_only", "管理者のアカウントは PC の MCSM からだけ変えられます", 403)
+        mo = re.fullmatch(r"/web/(devices|pending)/([^/]+)", path)
+        if mo and auth.touches_owner(mo.group(1), mo.group(2)):
+            return err("pc_only", "オーナーの端末は PC の MCSM からだけ変えられます", 403)
         # PC の中の好きなプログラムを動かせないように、Java の場所は MCSM が見つけたものだけ、JVM 引数はチューニングだけ
         if content and (path.endswith("/launch") or path == "/servers/create"):
             jp = d.get("java_path") or (d.get("launch") or {}).get("java_path")

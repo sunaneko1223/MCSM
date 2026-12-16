@@ -1331,7 +1331,8 @@ def create_app(
     @app.post("/api/v1/web/accounts/{aid}/ban", dependencies=[r])
     async def web_ban(aid: str, body: WebBanBody):
         ids = discord_bridge.discord_ids_of(aid)
-        ban = webauth.ban_account(aid, body.ip, ids)
+        home = [v for k, v in getattr(web_box["ext"], "ips", {}).items() if k in ("v4", "v6") and v]
+        ban = webauth.ban_account(aid, body.ip, ids, keep_ips=home)
         discord_bridge.forget_users(ids)
         return {"ok": True, "ban": ban}
 

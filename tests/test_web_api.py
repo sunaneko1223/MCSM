@@ -102,3 +102,8 @@ def test_invite_check_returns_pc_id_and_refuses_banned_device(tmp_path) -> None:
     r = c.post("/web/api/auth/signup", json={"invite": inv, "name": "again", "password": "correct-horse"},
                headers={"x-mcsm": "1"})  # fmt: skip
     assert r.status_code == 403 and r.json()["error"] == "banned"
+
+
+def test_status_returns_pc_id_before_login(tmp_path) -> None:
+    auth, c = _web(tmp_path, ip="192.168.1.5")
+    assert c.get("/web/api/auth/status").json()["pc_id"] == auth.pc_id()

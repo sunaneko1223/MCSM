@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from mcsm.api import web_api
 
 
-def test_invite_to_ban_flow(tmp_path, monkeypatch) -> None:
+def _setup(tmp_path, monkeypatch):
     for k in ("MCSM_HOME", "MCSM_SERVERS_ROOT", "MCSM_JAVA_ROOT", "MCSM_BACKUPS_ROOT"):
         monkeypatch.setenv(k, str(tmp_path / k))
     from mcsm.api.local_api import create_app
@@ -22,10 +22,13 @@ def test_invite_to_ban_flow(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(wa_mod, "WebAuth", Seen)
     service = ServerService(tmp_path / "servers.json")
     local = create_app(service, "t", web_host_enabled=False)
-    auth = made[0]
-    pc = TestClient(local)
+    web = web_api.create_web_app(local, "t", made[0], service, tmp_path / "up", remote=True)
+    return made[0], TestClient(local), web
+
+
+def test_invite_to_ban_flow(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
     h = {"Authorization": "Bearer t"}
-    web = web_api.create_web_app(local, "t", auth, service, tmp_path / "up", remote=True)
     phone = TestClient(web, client=("8.8.4.4", 1234))
     w = {"x-mcsm": "1", web_api.HW_HEADER: "phone-hw", "user-agent": "MCSM-Android/0.4.0 (Pixel 8)"}
 
@@ -64,3 +67,27 @@ def test_invite_to_ban_flow(tmp_path, monkeypatch) -> None:
     bid = pc.get("/api/v1/web/overview", headers=h).json()["bans"][0]["id"]
     assert pc.delete(f"/api/v1/web/bans/{bid}", headers=h).status_code == 200
     assert other.get(f"/web/api/auth/invite/{inv2}", headers=w).status_code == 200
+
+
+def test_web_admin_cannot_touch_owner_devices(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    # 友達を管理者にする
+    admin = TestClient(web, client=("192.168.1.5", 1234))
+    inv = pc.post("/api/v1/web/invites", json={}, headers=h).json()["token"]
+    admin.post("/web/api/auth/signup", json={"invite": inv, "name": "friend", "password": "correct-horse"}, headers=w)
+    p = auth.data["pending"][0]
+    pc.post(f"/api/v1/web/pending/{p['id']}", json={"approve": True, "role": "admin", "servers": "*"}, headers=h)
+    # オーナーが別の端末からログイン → 許可待ち
+    owner_phone = TestClient(web, client=("192.168.1.6", 1234))
+    r = owner_phone.post("/web/api/auth/login", json={"name": "boss", "password": "correct-horse"}, headers=w)
+    assert r.json()["state"] == "pending"
+    op = next(x for x in auth.data["pending"] if x["account"] == auth.owner_id())
+    r = admin.post(f"/web/api/v1/web/pending/{op['id']}", json={"approve": False}, headers=w)
+    assert r.status_code == 403
+    pc.post(f"/api/v1/web/pending/{op['id']}", json={"approve": True}, headers=h)
+    r = admin.delete(f"/web/api/v1/web/devices/{op['device']}", headers=w)
+    assert r.status_code == 403
+    assert any(d["id"] == op["device"] for d in auth.data["devices"])
