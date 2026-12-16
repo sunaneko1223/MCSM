@@ -80,3 +80,9 @@ def test_idle_session_expires(auth) -> None:
     assert a.session(dev_tok) is not None
     c.t += webauth.SESSION_IDLE + 10
     assert a.session(dev_tok) is None
+
+
+def test_device_label_app_and_browser() -> None:
+    assert webauth.device_label("MCSM-Android") == "MCSMアプリ"
+    assert webauth.device_label("MCSM-Android/0.3.3 (Pixel 8)") == "MCSMアプリ(Pixel 8)"
+    assert webauth.device_label("Mozilla/5.0 (Linux; Android 14) Chrome/120") == "Android・Chrome"

@@ -69,6 +69,9 @@ def check_password(pw: str, stored: str) -> bool:
 def device_label(ua: str) -> str:
     """User-Agent から「Android・Chrome」のような名前。"""
     ua = ua or ""
+    if ua.startswith("MCSM-Android"):
+        model = ua.partition("(")[2].partition(")")[0].strip()[:40]
+        return f"MCSMアプリ({model})" if model else "MCSMアプリ"
     os_ = (
         "iPhone"
         if "iPhone" in ua
