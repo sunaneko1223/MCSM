@@ -143,7 +143,7 @@ def test_old_file_loads_without_new_keys(tmp_path) -> None:
 - [ ] **Step 1: 失敗するテストを書く**
 
 ```python
-def _friend(a, ip="203.0.113.7", hw=""):
+def _friend(a, ip="8.8.4.4", hw=""):
     tok, p = a.signup(a.create_invite(), "friend", "correct-horse", "MCSM-Android", ip, None, hw)
     a.decide(p["id"], True, "operator", [])
     return tok, p["account"]
@@ -169,11 +169,11 @@ def test_ip_ban_ignores_lan_and_tailnet(tmp_path) -> None:
 
 def test_ip_ban_internet(tmp_path) -> None:
     a = WebAuth(tmp_path)
-    _, aid = _friend(a, ip="203.0.113.7")
+    _, aid = _friend(a, ip="8.8.4.4")
     b = a.ban_account(aid, ip_ban=True, discord_ids=[])
-    assert a.is_banned_ip("203.0.113.7")
+    assert a.is_banned_ip("8.8.4.4")
     a.unban(b["id"])
-    assert not a.is_banned_ip("203.0.113.7") and a.bans() == []
+    assert not a.is_banned_ip("8.8.4.4") and a.bans() == []
 
 def test_hw_ban_is_per_pc(tmp_path) -> None:
     pc_a, pc_b = WebAuth(tmp_path / "a"), WebAuth(tmp_path / "b")
@@ -208,11 +208,11 @@ def test_owner_cannot_be_banned(tmp_path) -> None:
   - `create_web_app` に、HTTP のミドルウェアと WebSocket の最初で `auth.is_banned_ip(client_ip(...))` を見て、真なら `err("banned", "この接続は BAN されています", 403)`(WebSocket は close 4403)。全部の入口(LAN・インターネット・Funnel)で効く。
   - ローカル API: `POST /api/v1/web/accounts/{aid}/ban` body `{ip: bool}` → Discord の設定の `links` からこのアカウントの `discord_id` を集め、`webauth.ban_account(aid, ip, ids)`、続けて `bridge.forget_users(ids)`。`DELETE /api/v1/web/bans/{bid}` → `unban`。
 
-- [ ] **Step 1: 失敗するテストを書く**(`tests/test_web_api.py` の今の作り方に合わせて `TestClient` で。相手の IP は `TestClient(app, client=("203.0.113.7", 1234))`)
+- [ ] **Step 1: 失敗するテストを書く**(`tests/test_web_api.py` の今の作り方に合わせて `TestClient` で。相手の IP は `TestClient(app, client=("8.8.4.4", 1234))`)
 
 ```python
 def test_banned_ip_is_refused_everywhere(...) -> None:
-    # auth に 203.0.113.7 の BAN を入れておく
+    # auth に 8.8.4.4 の BAN を入れておく
     assert client.get("/web/api/auth/status").status_code == 403
 
 def test_invite_check_returns_pc_id_and_refuses_banned_device(...) -> None:

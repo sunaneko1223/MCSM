@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -23,6 +24,8 @@ import secrets
 import threading
 import time
 from pathlib import Path
+
+from .tailscale import in_tailnet
 
 ROLES = {"admin": "管理者", "operator": "オペレーター", "viewer": "見るだけ"}
 NAME_RE = re.compile(r"^[A-Za-z0-9_]{3,16}$")
@@ -48,6 +51,15 @@ class AuthError(Exception):
 
 def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def is_internet(ip: str) -> bool:
+    """家の外の IP か。LAN・Tailscale・おかしな値は False(IP BAN に入れない)。"""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return not (a.is_private or a.is_loopback or a.is_link_local or in_tailnet(ip))
 
 
 def hash_password(pw: str, salt: bytes | None = None) -> str:
@@ -173,8 +185,9 @@ class WebAuth:
             self._save()
         return token
 
-    def invite_ok(self, token: str) -> bool:
+    def invite_ok(self, token: str, device_token: str | None = None, hw: str = "") -> bool:
         with self._lock:
+            self._refuse_banned(device_token, hw)
             self._gc()
             return any(hmac.compare_digest(i["hash"], _h(token)) for i in self.data["invites"])
 
@@ -204,7 +217,7 @@ class WebAuth:
         return [(f"pair:{ip}:{n}", FAIL_LIMIT), (f"ip:{ip}", IP_FAIL_LIMIT), (f"name:{n}", NAME_FAIL_LIMIT)]
 
     # ---- 端末と許可待ち ----
-    def _new_device(self, account_id: str, ua: str, ip: str) -> tuple[dict, str]:
+    def _new_device(self, account_id: str, ua: str, ip: str, hw: str = "") -> tuple[dict, str]:
         token = secrets.token_urlsafe(32)
         dev = {
             "id": secrets.token_hex(6),
@@ -216,6 +229,7 @@ class WebAuth:
             "last_seen": self.clock(),
             "approved": False,
             "session": True,
+            "hw": (hw or "")[:64],  # アプリの端末の印(BAN 用)
         }
         self.data["devices"].append(dev)
         return dev, token
@@ -262,10 +276,13 @@ class WebAuth:
     def _name_taken(self, name: str) -> bool:
         return any(a["name"].lower() == name.lower() for a in self.data["accounts"])
 
-    def signup(self, invite: str, name: str, password: str, ua: str, ip: str) -> tuple[str, dict]:
+    def signup(
+        self, invite: str, name: str, password: str, ua: str, ip: str, device_token: str | None = None, hw: str = ""
+    ) -> tuple[str, dict]:
         """招待からアカウントを作る。(端末のトークン, 許可待ち)を返す。"""
         self._check_name_pw(name, password)
         with self._lock:
+            self._refuse_banned(device_token, hw)
             self._gc()
             inv = next((i for i in self.data["invites"] if hmac.compare_digest(i["hash"], _h(invite or ""))), None)
             if inv is None:
@@ -283,13 +300,15 @@ class WebAuth:
                 "created": self.clock(),
             }
             self.data["accounts"].append(acc)
-            dev, token = self._new_device(acc["id"], ua, ip)
+            dev, token = self._new_device(acc["id"], ua, ip, hw)
             p = self._new_pending("account", acc, dev)
             self._save()
         self._notify(p)
         return token, self.public_pending(p)
 
-    def login(self, name: str, password: str, device_token: str | None, ua: str, ip: str) -> tuple[str, dict | None]:
+    def login(
+        self, name: str, password: str, device_token: str | None, ua: str, ip: str, hw: str = ""
+    ) -> tuple[str, dict | None]:
         """(端末のトークン, 許可待ち)。許可済みの端末なら許可待ちは None。"""
         if not NAME_RE.match(name or "") or len(password or "") > MAX_PASSWORD:
             raise AuthError("bad_login", "名前かパスワードが違います")
@@ -316,7 +335,7 @@ class WebAuth:
                 return device_token or "", self.public_pending(old)
             if not acc["approved"]:
                 raise AuthError("not_approved", "このアカウントはまだ PC で許可されていません")
-            dev, token = self._new_device(acc["id"], ua, ip)
+            dev, token = self._new_device(acc["id"], ua, ip, hw)
             p = self._new_pending("device", acc, dev)
             self._save()
         self._notify(p)
@@ -478,6 +497,72 @@ class WebAuth:
             self.data["pending"] = [p for p in self.data["pending"] if p["account"] != account_id]
             self._save()
 
+    # ---- BAN(この PC だけ。ほかの人の PC には関係しない) ----
+    def pc_id(self) -> str:
+        """この PC の印。アプリは端末の ID とこれを混ぜて送る(PC ごとに違う値になる)。"""
+        with self._lock:
+            c = self.data["config"]
+            if not c.get("pc_id"):
+                c["pc_id"] = secrets.token_hex(16)
+                self._save()
+            return c["pc_id"]
+
+    def is_banned_device(self, device_token: str | None, hw: str = "") -> bool:
+        h = _h(device_token) if device_token else None
+        return any((h and h in b["devices"]) or (hw and hw in b["hw"]) for b in self.data["bans"])
+
+    def is_banned_ip(self, ip: str) -> bool:
+        return is_internet(ip) and any(ip in b["ips"] for b in self.data["bans"])
+
+    def is_banned_discord(self, discord_id: str) -> bool:
+        return bool(discord_id) and any(str(discord_id) in b["discord"] for b in self.data["bans"])
+
+    def _refuse_banned(self, device_token: str | None, hw: str) -> None:
+        if self.is_banned_device(device_token, hw):
+            raise AuthError("banned", "この端末は BAN されています")
+
+    def ban_account(self, account_id: str, ip_ban: bool, discord_ids: list[str]) -> dict:
+        """アカウントを消し、その人の端末(と、選べば家の外の IP)を締め出す。"""
+        with self._lock:
+            acc = self._acc(account_id)
+            self._not_owner(acc)
+            devs = [d for d in self.data["devices"] if d["account"] == account_id]
+            ban = {
+                "id": secrets.token_hex(6),
+                "name": acc["name"],
+                "devices": [d["hash"] for d in devs],
+                "hw": sorted({d["hw"] for d in devs if d.get("hw")}),
+                "ips": sorted({d["ip"] for d in devs if is_internet(d["ip"])}) if ip_ban else [],
+                "discord": [str(i) for i in discord_ids],
+                "at": self.clock(),
+            }
+            self.data["bans"].append(ban)
+            self.data["accounts"].remove(acc)
+            self.data["devices"] = [d for d in self.data["devices"] if d["account"] != account_id]
+            self.data["pending"] = [p for p in self.data["pending"] if p["account"] != account_id]
+            self._save()
+            return self._public_ban(ban)
+
+    def unban(self, ban_id: str) -> None:
+        with self._lock:
+            self.data["bans"] = [b for b in self.data["bans"] if b["id"] != ban_id]
+            self._save()
+
+    @staticmethod
+    def _public_ban(b: dict) -> dict:
+        return {
+            "id": b["id"],
+            "name": b["name"],
+            "device_count": len(b["devices"]) + len(b["hw"]),
+            "ips": b["ips"],
+            "discord": b["discord"],
+            "at": b["at"],
+        }
+
+    def bans(self) -> list[dict]:
+        with self._lock:
+            return [self._public_ban(b) for b in self.data["bans"]]
+
     def delete_device(self, device_id: str) -> None:
         with self._lock:
             self.data["devices"] = [d for d in self.data["devices"] if d["id"] != device_id]
@@ -540,6 +625,7 @@ class WebAuth:
                 "accounts": accs,
                 "devices": sorted(devices, key=lambda x: -x["last_seen"]),
                 "pending": [self.public_pending(p) for p in self.data["pending"]],
+                "bans": [self._public_ban(b) for b in self.data["bans"]],
             }
 
 

@@ -159,3 +159,68 @@ def test_old_file_loads_without_new_keys(tmp_path) -> None:
 
 def test_device_label_strips_markup_from_model() -> None:
     assert webauth.device_label("MCSM-Android/1 (<b>x</b>&y)") == "MCSMアプリ(bxby)"
+
+
+def _friend(a, ip="8.8.4.4", hw=""):
+    tok, p = a.signup(a.create_invite(), "friend", "correct-horse", "MCSM-Android", ip, None, hw)
+    a.decide(p["id"], True, "operator", [])
+    return tok, p["account"]
+
+
+def test_ban_blocks_device_and_signup(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    tok, aid = _friend(a, hw="hw1")
+    a.ban_account(aid, ip_ban=False, discord_ids=["42"])
+    assert a.session(tok) is None and a.overview()["accounts"] == []
+    inv = a.create_invite()
+    for call in (
+        lambda: a.invite_ok(inv, tok, ""),
+        lambda: a.invite_ok(inv, None, "hw1"),
+        lambda: a.signup(inv, "again", "correct-horse", "ua", "198.51.100.1", tok, ""),
+    ):
+        with pytest.raises(AuthError) as e:
+            call()
+        assert e.value.code == "banned"
+    assert a.is_banned_discord("42")
+    assert a.invite_ok(inv, None, "")  # 印のない端末は止まらない
+
+
+def test_ban_does_not_block_other_login_on_shared_device(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    _, p = a.signup(a.create_invite(), "other", "correct-horse", "ua", "192.168.1.4")
+    a.decide(p["id"], True)
+    tok, aid = _friend(a, hw="hw1")
+    a.ban_account(aid, ip_ban=False, discord_ids=[])
+    a.login("other", "correct-horse", tok, "ua", "192.168.1.4", "hw1")
+
+
+def test_ip_ban_ignores_lan_and_tailnet(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    _, aid = _friend(a, ip="192.168.1.50")
+    b = a.ban_account(aid, ip_ban=True, discord_ids=[])
+    assert b["ips"] == [] and not a.is_banned_ip("192.168.1.50") and not a.is_banned_ip("100.64.0.5")
+
+
+def test_ip_ban_internet(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    _, aid = _friend(a, ip="8.8.4.4")
+    b = a.ban_account(aid, ip_ban=True, discord_ids=[])
+    assert a.is_banned_ip("8.8.4.4")
+    assert "devices" not in a.bans()[0] and a.bans()[0]["ips"] == ["8.8.4.4"]
+    a.unban(b["id"])
+    assert not a.is_banned_ip("8.8.4.4") and a.bans() == []
+
+
+def test_hw_ban_is_per_pc(tmp_path) -> None:
+    pc_a, pc_b = WebAuth(tmp_path / "a"), WebAuth(tmp_path / "b")
+    assert pc_a.pc_id() != pc_b.pc_id() and pc_a.pc_id() == WebAuth(tmp_path / "a").pc_id()
+    _, aid = _friend(pc_a, hw="hashA")
+    pc_a.ban_account(aid, ip_ban=False, discord_ids=[])
+    assert pc_b.invite_ok(pc_b.create_invite(), None, "hashA")
+
+
+def test_owner_cannot_be_banned(tmp_path) -> None:
+    a = WebAuth(tmp_path)
+    oid = a.create_owner("owner1", "correct-horse")["id"]
+    with pytest.raises(AuthError):
+        a.ban_account(oid, ip_ban=True, discord_ids=[])
