@@ -176,20 +176,37 @@ class WebAuth:
             return self.config()
 
     # ---- 招待 ----
-    def create_invite(self) -> str:
-        """招待のトークン(URL に入れる)。24時間・1人だけ。"""
+    def create_invite(self, role: str = "viewer", servers: list[str] | str = (), hours: int = 24) -> str:
+        """招待のトークン(URL に入れる)。役割と見えるサーバーを持つ。1人だけ。"""
+        if role not in ROLES:
+            raise AuthError("invalid", "役割が正しくありません")
+        if not isinstance(hours, int) or not 1 <= hours <= 168:
+            raise AuthError("invalid", "有効期間は1〜168時間にしてください")
         token = secrets.token_urlsafe(18)
+        keep = "*" if servers == "*" else [str(s) for s in servers]
         with self._lock:
             self._gc()
-            self.data["invites"].append({"hash": _h(token), "expires": self.clock() + INVITE_TTL, "used": False})
+            self.data["invites"].append(
+                {"hash": _h(token), "expires": self.clock() + hours * 3600, "used": False, "role": role, "servers": keep}
+            )
             self._save()
         return token
 
-    def invite_ok(self, token: str, device_token: str | None = None, hw: str = "") -> bool:
+    def _invite(self, token: str) -> dict | None:
+        return next((i for i in self.data["invites"] if hmac.compare_digest(i["hash"], _h(token or ""))), None)
+
+    def invite_info(self, token: str, device_token: str | None = None, hw: str = "") -> dict:
         with self._lock:
             self._refuse_banned(device_token, hw)
             self._gc()
-            return any(hmac.compare_digest(i["hash"], _h(token)) for i in self.data["invites"])
+            inv = self._invite(token)
+            if inv is None:
+                return {"ok": False}
+            role = inv.get("role", "viewer")
+            return {"ok": True, "role": role, "role_label": ROLES[role], "expires": inv["expires"]}
+
+    def invite_ok(self, token: str, device_token: str | None = None, hw: str = "") -> bool:
+        return self.invite_info(token, device_token, hw)["ok"]
 
     # ---- 失敗の数え方 ----
     def _check_fails(self, key: str, limit: int = FAIL_LIMIT) -> None:
@@ -284,7 +301,7 @@ class WebAuth:
         with self._lock:
             self._refuse_banned(device_token, hw)
             self._gc()
-            inv = next((i for i in self.data["invites"] if hmac.compare_digest(i["hash"], _h(invite or ""))), None)
+            inv = self._invite(invite)
             if inv is None:
                 raise AuthError("bad_invite", "招待リンクが使えません(期限切れ・使用済み)。PC でもう一度作ってもらってください")
             if self._name_taken(name):
@@ -294,11 +311,10 @@ class WebAuth:
                 "id": secrets.token_hex(6),
                 "name": name,
                 "pw": hash_password(password),
-                "role": "viewer",
-                "servers": [],
                 "approved": False,
                 "created": self.clock(),
             }
+            self._set_role(acc, inv.get("role", "viewer"), inv.get("servers", []))
             self.data["accounts"].append(acc)
             dev, token = self._new_device(acc["id"], ua, ip, hw)
             p = self._new_pending("account", acc, dev)
@@ -410,7 +426,8 @@ class WebAuth:
                 self._save()
                 return
             if p["kind"] == "account":
-                self._set_role(acc, role or "viewer", servers if servers is not None else [])
+                # 指定がなければ、招待で決めた役割・サーバーのまま
+                self._set_role(acc, role or acc["role"], servers if servers is not None else acc["servers"])
                 acc["approved"] = True
             dev["approved"] = True
             self._save()
@@ -487,6 +504,33 @@ class WebAuth:
                 if d["account"] == account_id:
                     d["session"] = False  # 漏れたときのために、全部の端末でログインし直してもらう
             self._save()
+
+    def change_own_password(self, account_id: str, current: str, new: str, keep_device_id: str) -> None:
+        """自分のパスワードを変える。いま使っている端末以外はログインし直し。"""
+        with self._lock:
+            acc = self._acc(account_id)
+            if len(current or "") > MAX_PASSWORD or not check_password(current or "", acc["pw"]):
+                raise AuthError("bad_password", "今のパスワードが違います")
+            self._check_pw(new)
+            acc["pw"] = hash_password(new)
+            for d in self.data["devices"]:
+                if d["account"] == account_id and d["id"] != keep_device_id:
+                    d["session"] = False
+            self._save()
+
+    def own_devices(self, account_id: str) -> list[dict]:
+        with self._lock:
+            devs = [d for d in self.data["devices"] if d["account"] == account_id and d["approved"]]
+            return [
+                {"id": d["id"], "label": d["label"], "last_seen": d["last_seen"], "ip": d["ip"], "session": d.get("session", True)}
+                for d in sorted(devs, key=lambda x: -x["last_seen"])
+            ]
+
+    def delete_own_device(self, account_id: str, device_id: str) -> None:
+        with self._lock:
+            if not any(d["id"] == device_id and d["account"] == account_id for d in self.data["devices"]):
+                raise AuthError("not_found", "端末が見つかりません")
+            self.delete_device(device_id)
 
     def update_account(self, account_id: str, role: str, servers) -> None:
         with self._lock:
@@ -606,6 +650,10 @@ class WebAuth:
             "owner": bool(a.get("owner")),
         }
 
+    def _pending_row(self, p: dict) -> dict:
+        a = next((x for x in self.data["accounts"] if x["id"] == p["account"]), {})
+        return self.public_pending(p) | {"role": a.get("role", "viewer"), "servers": a.get("servers", [])}
+
     def overview(self) -> dict:
         """PC の画面用: アカウント・端末・許可待ち。"""
         with self._lock:
@@ -637,7 +685,7 @@ class WebAuth:
             return {
                 "accounts": accs,
                 "devices": sorted(devices, key=lambda x: -x["last_seen"]),
-                "pending": [self.public_pending(p) for p in self.data["pending"]],
+                "pending": [self._pending_row(p) for p in self.data["pending"]],
                 "bans": [self._public_ban(b) for b in self.data["bans"]],
             }
 

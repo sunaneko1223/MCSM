@@ -254,3 +254,89 @@ def test_ip_ban_skips_home_ip_and_ips_others_use(tmp_path) -> None:
     a.decide(p3["id"], True, "operator", [])
     assert a.ban_account(aid, ip_ban=True, discord_ids=[], keep_ips=["8.8.4.4"])["ips"] == []
     assert a.ban_account(p3["account"], ip_ban=True, discord_ids=[])["ips"] == []
+
+
+# ---- 招待の役割・自分のパスワードと端末 ----
+def _account_with_two_devices(a):
+    tok, p = a.signup(a.create_invite(), "friend", "password1", "ua-first", "192.168.1.5")
+    a.decide(p["id"], True)
+    keep = next(d["id"] for d in a.data["devices"] if d["account"] == p["account"])
+    _, p2 = a.login("friend", "password1", None, "ua-second", "192.168.1.6")
+    a.decide(p2["id"], True)
+    other = next(d["id"] for d in a.data["devices"] if d["account"] == p["account"] and d["id"] != keep)
+    return p["account"], keep, other
+
+
+def _other_account_device(a):
+    _, p = a.signup(a.create_invite(), "stranger", "password1", "ua", "192.168.1.7")
+    a.decide(p["id"], True)
+    return next(d["id"] for d in a.data["devices"] if d["account"] == p["account"])
+
+
+def test_invite_carries_role_and_servers(auth) -> None:
+    a, _ = auth
+    tok = a.create_invite("operator", ["survival"], hours=2)
+    info = a.invite_info(tok)
+    assert info == {"ok": True, "role": "operator", "role_label": "オペレーター", "expires": info["expires"]}
+    a.signup(tok, "friend", "password1", "ua", "192.168.1.5")
+    pend = a.overview()["pending"][0]
+    assert (pend["role"], pend["servers"]) == ("operator", ["survival"])
+
+
+def test_invite_rejects_bad_role_and_hours(auth) -> None:
+    a, _ = auth
+    with pytest.raises(AuthError):
+        a.create_invite("owner")
+    with pytest.raises(AuthError):
+        a.create_invite("viewer", hours=0)
+    with pytest.raises(AuthError):
+        a.create_invite("viewer", hours=169)
+
+
+def test_used_invite_leaks_nothing(auth) -> None:
+    a, _ = auth
+    tok = a.create_invite("admin")
+    a.signup(tok, "friend", "password1", "ua", "192.168.1.5")
+    assert a.invite_info(tok) == {"ok": False}
+    assert a.invite_info("nope") == {"ok": False}
+
+
+def test_old_invite_without_role_is_viewer(auth) -> None:
+    a, _ = auth
+    tok = a.create_invite()
+    for i in a.data["invites"]:
+        i.pop("role", None)
+        i.pop("servers", None)
+    assert a.invite_ok(tok) is True
+    a.signup(tok, "friend", "password1", "ua", "192.168.1.5")
+    pend = a.overview()["pending"][0]
+    assert (pend["role"], pend["servers"]) == ("viewer", [])
+
+
+def test_invite_role_survives_plain_approval(auth) -> None:
+    a, _ = auth
+    _, p = a.signup(a.create_invite("operator", ["s1"]), "friend", "password1", "ua", "192.168.1.5")
+    a.decide(p["id"], True)
+    acc = a.account(p["account"])
+    assert (acc["role"], acc["servers"]) == ("operator", ["s1"])
+
+
+def test_change_own_password_logs_out_other_devices(auth) -> None:
+    a, _ = auth
+    acc_id, keep, other = _account_with_two_devices(a)
+    with pytest.raises(AuthError):
+        a.change_own_password(acc_id, "wrong", "newpassword", keep)
+    with pytest.raises(AuthError):
+        a.change_own_password(acc_id, "password1", "short", keep)
+    a.change_own_password(acc_id, "password1", "newpassword", keep)
+    assert {d["id"]: d["session"] for d in a.own_devices(acc_id)} == {keep: True, other: False}
+
+
+def test_delete_own_device_only_mine(auth) -> None:
+    a, _ = auth
+    acc_id, keep, other = _account_with_two_devices(a)
+    someone_else = _other_account_device(a)
+    with pytest.raises(AuthError):
+        a.delete_own_device(acc_id, someone_else)
+    a.delete_own_device(acc_id, other)
+    assert [d["id"] for d in a.own_devices(acc_id)] == [keep]
