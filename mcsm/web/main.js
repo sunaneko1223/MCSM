@@ -4,6 +4,7 @@
 import { bootAuth } from "./auth.js";
 import { api, el, events, state } from "./core.js";
 import { parseRoute, routeHash, viewKey } from "./logic.js";
+import { renderServer } from "./server.js";
 import { applyOnline, openTabs, refreshTabs, renderShell } from "./shell.js";
 
 let shown = ""; // 今出している画面の viewKey
@@ -28,7 +29,7 @@ function reloadServer(name) {
   }, 300));
 }
 
-// ページの中身は Task 8〜12 で作る。それまでの仮の札
+// ページの中身は Task 9〜12 で作る。それまでの仮の札
 const todo = (title) => (main) => main.append(el("div", { class: "head" }, el("h2", {}, title)),
   el("div", { class: "card muted" }, "この画面はこれから作ります。"));
 
@@ -45,9 +46,8 @@ function render() {
   if (key === shown) return false;
   shown = key;
   page = null;
-  const title = { list: "サーバー一覧", account: "アカウント", remote: "API & Remote", create: "サーバーを作成",
-    server: `${r.server} / ${r.tab}` }[r.page];
-  renderShell(r, (main) => { page = todo(title)(main) || null; });
+  const title = { list: "サーバー一覧", account: "アカウント", remote: "API & Remote", create: "サーバーを作成" }[r.page];
+  renderShell(r, (main) => { page = r.page === "server" ? renderServer(main, r) : todo(title)(main) || null; });
   return true;
 }
 

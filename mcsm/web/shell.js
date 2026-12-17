@@ -4,7 +4,7 @@ import { api, auth, el, state } from "./core.js";
 import { routeHash, tabsAfterClose, tabsAfterOpen, whereFromHost } from "./logic.js";
 
 const TABS_KEY = "mcsm.tabs";
-const DOT = { RUNNING: "run", STARTING: "start", STOPPING: "start", CRASHED: "crash" };
+export const DOT = { RUNNING: "run", STARTING: "start", STOPPING: "start", CRASHED: "crash" };
 const JOBS_EVERY = 2000;
 
 const readTabs = () => {
