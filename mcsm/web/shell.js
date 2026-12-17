@@ -18,6 +18,7 @@ const saveTabs = (t) => {
 };
 // 開いているタブのうち、いまもあるサーバーだけ(消えたサーバーは、覚えたままにして出さない)
 export const openTabs = () => readTabs().filter((n) => state.servers[n]);
+export const forgetTab = (name) => saveTabs(tabsAfterClose(readTabs(), name)); // 消したサーバーのタブ
 const serverHash = (name) => routeHash({ page: "server", server: name, tab: "dash" });
 
 let cur = null; // いまの骨組み { route, strip, sel }

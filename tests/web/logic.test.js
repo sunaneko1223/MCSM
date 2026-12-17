@@ -221,3 +221,17 @@ test("server list state label shows missing folder", () => {
   assert.equal(L.listState({ state: "RUNNING", state_label: "稼働中", online: ["a", "b"] }), "稼働中 ・ 2人");
   assert.equal(L.listState({ state: "STOPPED", state_label: "停止中", online: [] }), "停止中");
 });
+
+test("list meta uses a kind label when given", () => {
+  const s = { kind: { key: "paper" }, info: { version: "1.21" }, port: 1 };
+  assert.equal(L.listMeta(s, (k) => k.toUpperCase()), "PAPER 1.21 ・ ポート 1");
+});
+test("list buttons follow role and state", () => {
+  const op = { role: "operator" }, ad = { role: "admin" }, vw = { role: "viewer" };
+  const stopped = { state: "STOPPED", allowed_actions: ["start"] }, running = { state: "RUNNING", allowed_actions: ["stop", "restart"] };
+  assert.deepEqual(L.listButtons(stopped, op), { run: "start", del: false });
+  assert.deepEqual(L.listButtons(stopped, ad), { run: "start", del: true });
+  assert.deepEqual(L.listButtons(running, ad), { run: "stop", del: false });
+  assert.deepEqual(L.listButtons(stopped, vw), { run: null, del: false });
+  assert.deepEqual(L.listButtons({ state: "CRASHED", allowed_actions: ["start"], missing: true }, ad), { run: "start", del: false });
+});

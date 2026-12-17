@@ -12,11 +12,13 @@ const BODY = { dash: dashTab, console: consoleTab, players: playersTab, worlds: 
 const enc = encodeURIComponent;
 const updSkip = new Set(); // 「あとで」を押した (サーバー, 版)
 
+export const serverAction = (name, act, msg) => run(api("POST", `/servers/${enc(name)}/${act}`), msg);
+
 // 見出しの右のボタン。できない操作は出さない(最後に止めるのは PC の RULES)
 function stateButtons(s) {
   if (!can(state.me, "operate")) return [];
   const a = s.allowed_actions || [];
-  const post = (act, msg) => run(api("POST", `/servers/${enc(s.name)}/${act}`), msg);
+  const post = (act, msg) => serverAction(s.name, act, msg);
   const b = (text, cls, onclick) => el("button", { class: "needs-online" + (cls ? " " + cls : ""), onclick }, text);
   const out = [];
   if (a.includes("start")) out.push(b("起動", "pri", () => post("start", "起動します")));

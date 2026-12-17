@@ -30,6 +30,7 @@ const CATALOG = {
 const EDITION = {}, NAME = {}, TIP = {};
 for (const [ed, secs] of Object.entries(CATALOG)) for (const [, , items] of secs) for (const [k, n, t] of items) { EDITION[k] = ed; NAME[k] = n; TIP[k] = t; }
 
+export const kindLabel = (k) => NAME[k] || k;
 const PROXY = ["velocity", "bungeecord", "waterdogpe"];
 const runtime = (t) => (t === "bds" ? "native" : t === "pocketmine" ? "php" : "java");
 const twoPorts = (t) => t === "bds" || t === "pocketmine"; // IPv4 と IPv6 で別のポート

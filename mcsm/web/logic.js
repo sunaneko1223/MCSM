@@ -276,8 +276,8 @@ export function listSummary(servers) {
 }
 
 // 種類・バージョン・ポート
-export function listMeta(s) {
-  const kind = [(s.kind || {}).key, (s.info || {}).version].filter(Boolean).join(" ");
+export function listMeta(s, label = (k) => k) {
+  const kind = [label((s.kind || {}).key || ""), (s.info || {}).version].filter(Boolean).join(" ");
   return (kind ? kind + " ・ " : "") + `ポート ${s.port || "—"}`;
 }
 
@@ -286,4 +286,11 @@ export function listState(s) {
   if (s.missing) return "フォルダなし";
   const n = (s.online || []).length;
   return (s.state_label || "") + (n ? ` ・ ${n}人` : "");
+}
+
+// 一覧の行のボタン: 起動か停止(できるときだけ)・削除(管理者が、止まっているときだけ)。最後に止めるのは PC の RULES
+export function listButtons(s, me) {
+  const a = s.allowed_actions || [];
+  const run = !can(me, "operate") ? null : a.includes("start") ? "start" : a.includes("stop") ? "stop" : null;
+  return { run, del: can(me, "admin") && !s.missing && ["STOPPED", "CRASHED"].includes(s.state) };
 }

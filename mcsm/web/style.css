@@ -302,5 +302,6 @@ pre.console { background: #0b0d11; color: #c9d1d9; border: 1px solid var(--line)
 .badge.r-admin { background: #60a5fa; } .badge.r-operator { background: #8b5cf6; } .badge.r-viewer { background: #64748b; }
 
 /* ---------- サーバー一覧 ---------- */
-a.card.srv { display: flex; align-items: center; gap: 12px; color: var(--text); }
-a.card.srv:hover { text-decoration: none; border-color: var(--border); }
+.card.srv { display: flex; align-items: center; gap: 12px; }
+.srv-link { display: flex; align-items: center; gap: 12px; color: var(--text); min-width: 0; }
+.srv-link:hover { text-decoration: none; }
