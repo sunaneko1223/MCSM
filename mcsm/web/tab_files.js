@@ -63,7 +63,7 @@ export function progressBox() {
   const stop = el("button", { class: "sm" }, "やめる");
   const node = el("div", { class: "card up hidden", role: "status" },
     el("div", { class: "fr" }, label, pct, stop), el("div", { class: "bar" }, bar),
-    el("div", { class: "muted small" }, "このタブを閉じても PC では続きます。送っている途中は、画面を閉じないでください"));
+    el("div", { class: "muted small" }, "送っている間は、この画面を開いたままにしてください。送り終わって PC が作業を始めたら、閉じても大丈夫です。"));
   const show = (text, p, extra = "") => { node.classList.remove("hidden"); label.textContent = text; pct.textContent = extra; bar.style.width = (p || 0) + "%"; };
   const end = () => node.classList.add("hidden");
   let busy = false;

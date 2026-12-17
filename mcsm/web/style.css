@@ -78,6 +78,7 @@ label.f input { display: block; margin-top: 4px; }
 .side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 12px; overflow-y: auto; }
 .slogo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; margin: 2px 0 14px; }
 .slogo i { width: 28px; height: 28px; border-radius: 6px; background: linear-gradient(135deg, #3b82f6, var(--accent)); }
+.pcshort { display: none; }
 .pcbox { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; margin-bottom: 14px; background: var(--inset);
   border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .nav { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 4px; border-radius: 8px; color: var(--muted);
@@ -174,7 +175,11 @@ button.sm { padding: 3px 10px; font-size: 12px; }
 @media (max-width: 1000px) {
   .app { grid-template-columns: 60px 1fr; }
   .side { padding: 10px 6px; }
-  .nav .lb, .slogo span, .meinfo, .pcbox { display: none; }
+  .nav .lb, .slogo span, .meinfo, .pcbox > * { display: none; }
+  /* 細いメニューでも、どの PC につないでいるかは見せる(名前は短く。全部は title で) */
+  .pcbox { padding: 6px 2px; align-items: center; }
+  .pcbox > .pcshort { display: flex; flex-direction: column; align-items: center; max-width: 100%; }
+  .pcshort > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav { justify-content: center; padding: 10px 0; border-left: 0; }
   .me { border-top: 0; }
 }
@@ -184,7 +189,9 @@ button.sm { padding: 3px 10px; font-size: 12px; }
   .side.open { transform: none; }
   .side.open + .scrim { display: block; position: fixed; inset: 0; z-index: 24; background: #0008; }
   .side .nav .lb, .side .slogo span { display: inline; }
-  .side .pcbox { display: flex; }
+  .side .pcbox { display: flex; padding: 8px 10px; align-items: stretch; }
+  .side .pcbox > * { display: revert; }
+  .side .pcbox > .pcshort { display: none; }
   .side .meinfo { display: block; }
   .nav { justify-content: flex-start; padding: 9px 12px; border-left: 3px solid transparent; }
   .menu-btn { display: block; }

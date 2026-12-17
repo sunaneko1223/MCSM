@@ -23,7 +23,8 @@ export function showConflict(err, mine, labels = {}) {
   const lines = (det.keys || []).map((k) => {
     const label = labels[k] || k;
     const ch = last && last.changes && last.changes[k];
-    const head = ch ? `${last.by} が ${ago(Date.now() / 1000 - last.at)} に「${label}」を ${shown(ch[0])} → ${shown(ch[1])} に変えています。`
+    const when = ago(Date.now() / 1000 - last.at);
+    const head = ch ? `${last.by} が ${when === "たった今" ? when : when + " に"}「${label}」を ${shown(ch[0])} → ${shown(ch[1])} に変えています。`
       : `「${label}」は、ほかの人が先に変えています。`;
     return el("li", {}, `${head}あなたは ${shown(mine[k])} にしようとしています。`);
   });

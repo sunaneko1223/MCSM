@@ -94,7 +94,8 @@ function side(route) {
   const me = state.me;
   return el("nav", { class: "side", "aria-label": "メニュー" },
     el("div", { class: "slogo" }, el("i"), el("span", {}, "MCSM")),
-    el("div", { class: "pcbox" }, el("span", { class: "muted small" }, "つないでいる PC"),
+    el("div", { class: "pcbox", title: "つないでいる PC: " + (state.pc || "PC") }, el("span", { class: "muted small" }, "つないでいる PC"),
+      el("span", { class: "pcshort small" }, el("span", { "aria-hidden": "true" }, "🖥"), el("span", {}, state.pc || "PC")),
       el("b", {}, "🖥 " + (state.pc || "PC")), el("span", { class: "muted small" }, whereFromHost(location.host)),
       el("a", { class: "small", href: "#", onclick: (e) => { e.preventDefault(); otherPcs(); } }, "ほかの PC は?")),
     nav(dash ? serverHash(dash) : "#/list", "▦", "ダッシュボード", route.page === "server"),

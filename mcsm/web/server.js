@@ -1,5 +1,5 @@
 /* サーバーの画面: 見出し(状態の点・名前・状態・ボタン)、統合版のアップデートのお知らせ、中のタブ。
-   タブの中身は tab_*.js の tab(body, name)。BODY にないタブは、まだ作っていない札を出す。 */
+   タブの中身は tab_*.js の tab(body, name)。 */
 import { api, el, modal, state } from "./core.js";
 import { can, innerTabs, routeHash } from "./logic.js";
 import { DOT, applyOnline } from "./shell.js";
@@ -22,7 +22,8 @@ function stateButtons(s) {
   const b = (text, cls, onclick) => el("button", { class: "needs-online" + (cls ? " " + cls : ""), onclick }, text);
   const out = [];
   if (a.includes("start")) out.push(b("起動", "pri", () => post("start", "起動します")));
-  if (a.includes("stop")) out.push(b("再起動", "", () => post("restart", "再起動します")), b("停止", "dan", () => post("stop", "停止します")));
+  // 起動中は「起動中…」だけ(Windows 版の起動ボタンと同じ)。止まらないときは管理者の「強制終了…」
+  if (a.includes("stop") && s.state !== "STARTING") out.push(b("再起動", "", () => post("restart", "再起動します")), b("停止", "dan", () => post("stop", "停止します")));
   if (s.state === "STARTING") out.push(el("button", { disabled: true }, "起動中…"));
   if (s.state === "STOPPING") out.push(el("button", { disabled: true }, "停止中…"));
   // 強制終了は管理者だけ。止まらないときの最後の手段なので、主なボタンとは分けて小さく出す
@@ -84,7 +85,7 @@ export function renderServer(main, route) {
   drawHead();
   loadUpdate(upd, name);
   const make = BODY[route.tab];
-  const tab = make ? make(body, name) : (body.append(el("div", { class: "card muted" }, "この画面はこれから作ります。")), null);
+  const tab = make(body, name);
   return {
     onEvent(d) {
       if (d.server !== name) return;
