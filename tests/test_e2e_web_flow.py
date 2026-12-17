@@ -182,3 +182,39 @@ def test_manifest_has_pc_name(tmp_path, monkeypatch) -> None:
 
     assert r.json()["short_name"] == ServerService.pc_name()
     assert TestClient(web).get("/static/icon-192.png").status_code == 200
+
+
+def _owner_session(auth, pc, web, h):
+    w = {"x-mcsm": "1"}
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    o = TestClient(web, client=("192.168.1.9", 1234))
+    o.post("/web/api/auth/login", json={"name": "boss", "password": "correct-horse"}, headers=w)
+    pc.post(f"/api/v1/web/pending/{auth.data['pending'][-1]['id']}", json={"approve": True}, headers=h)
+    return o
+
+
+def test_web_owner_cannot_ban_or_reset_admin_but_can_for_operator(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    owner = _owner_session(auth, pc, web, h)
+    _friend(auth, pc, web, h, "adm", "192.168.1.5", "admin")
+    _friend(auth, pc, web, h, "opr", "192.168.1.6", "operator")
+    adm = next(a["id"] for a in auth.data["accounts"] if a["name"] == "adm")
+    opr = next(a["id"] for a in auth.data["accounts"] if a["name"] == "opr")
+    for r in (
+        owner.post(f"/web/api/v1/web/accounts/{adm}/ban", json={}, headers=w),
+        owner.put(f"/web/api/v1/web/accounts/{adm}/password", json={"password": "new-pass-123"}, headers=w),
+    ):
+        assert r.status_code == 403 and r.json()["error"] == "pc_only"
+    r = owner.put(f"/web/api/v1/web/accounts/{opr}/password", json={"password": "new-pass-123"}, headers=w)
+    assert r.status_code == 200
+    assert owner.post(f"/web/api/v1/web/accounts/{opr}/ban", json={}, headers=w).status_code == 200
+
+
+def test_web_owner_cannot_reset_own_password_via_admin_route(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    owner = _owner_session(auth, pc, web, h)
+    r = owner.put(f"/web/api/v1/web/accounts/{auth.owner_id()}/password", json={"password": "new-pass-123"}, headers={"x-mcsm": "1"})
+    assert r.status_code == 403 and r.json()["error"] == "pc_only"

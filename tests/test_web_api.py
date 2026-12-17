@@ -55,6 +55,8 @@ def test_settings_hidden_from_non_admin() -> None:
         ("PUT", "/web/accounts/abc", {"role": "operator"}, False),
         ("POST", "/web/pending/abc", {"approve": True, "role": "viewer"}, False),
         ("POST", "/web/pending/abc", {"approve": False}, False),
+        ("POST", "/web/invites", {"role": "admin"}, True),
+        ("POST", "/web/invites", {"role": "viewer"}, False),
     ],
 )
 def test_admin_grants_need_pc(method, path, body, blocked) -> None:

@@ -422,8 +422,8 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         # 管理者を増やす・管理者を変える/消すのは PC の画面だけ(乗っ取られた管理者のセッションで仲間を増やせないように)
         if grants_admin(request.method, path, d):
             return err("pc_only", "管理者にするのは PC の MCSM からだけできます", 403)
-        mt = re.fullmatch(r"/web/accounts/([^/]+)", path)
-        if mt and request.method in ("PUT", "DELETE"):
+        mt = re.fullmatch(r"/web/accounts/([^/]+)(?:/(?:ban|password))?", path)
+        if mt and request.method in ("PUT", "POST", "DELETE"):
             target = auth.account(mt.group(1))
             if target is not None and target.get("role") == "admin":
                 return err("pc_only", "管理者のアカウントは PC の MCSM からだけ変えられます", 403)
