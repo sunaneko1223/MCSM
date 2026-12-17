@@ -13,7 +13,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -26,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .web_tab import ROLE_COLOR, ask_role, qr_label
+from .web_tab import ROLE_COLOR, RoleServersBox, ask_role, qr_label
 from .widgets import Fold
 from .widgets import wrap_label as _lb
 
@@ -245,7 +247,11 @@ class AccountTab(QScrollArea):
         if self._owner() is None:
             self._create_owner()
         else:
-            self.ctl.call("POST", "/web/invites", {}, on=self._show_invite, on_err=self._err)
+            dlg = InviteDialog(self, list(self.ctl.servers))
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                body = dlg.values()
+                self.invite_hours = dict((h, label) for label, h in HOURS)[body["hours"]]
+                self.ctl.call("POST", "/web/invites", body, on=self._show_invite, on_err=self._err)
 
     def _pw_dialog(self, title: str, with_name: bool) -> tuple[str, str] | None:
         dlg = QDialog(self)
@@ -388,13 +394,17 @@ class AccountTab(QScrollArea):
         iv.addWidget(
             _lb(
                 "相手に送るか、QR を読んでもらってください(ブラウザでもアプリでも開けます)。"
-                "名前とパスワードを決めたあと、この PC で許可すると使えるようになります。\n・24時間・1人だけ使えます\n" + where,
+                "名前とパスワードを決めたあと、この PC で許可すると使えるようになります。\n"
+                f"・{getattr(self, 'invite_hours', '24時間')}・1人だけ使えます\n" + where,
                 "RowDesc",
             )
         )
         cp = QPushButton("リンクをコピー")
         cp.clicked.connect(lambda: (QGuiApplication.clipboard().setText(url), self.ctl.toast("コピーしました")))
+        sv = QPushButton("QR を保存")
+        sv.clicked.connect(lambda: self._save_qr(url))
         iv.addWidget(cp)
+        iv.addWidget(sv)
         iv.addStretch(1)
         h.addLayout(iv, 1)
         v.addLayout(h)
@@ -406,6 +416,45 @@ class AccountTab(QScrollArea):
         v.addLayout(r)
         self.invite_dialog = dlg
         dlg.show()
+
+    def _save_qr(self, url: str) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "QR を保存", "mcsm-invite.png", "PNG (*.png)")
+        pm = qr_label(url, 400).pixmap()
+        if path and pm is not None and not pm.isNull():
+            pm.save(path, "PNG")
+            self.ctl.toast("保存しました")
+
+
+HOURS = (("1時間", 1), ("24時間", 24), ("7日", 168))
+
+
+class InviteDialog(QDialog):
+    """招待を作る前に、役割・サーバー・期限を選ぶ。"""
+
+    def __init__(self, parent, servers: list[str]) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("招待を作る")
+        self.setMinimumWidth(600)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 20, 24, 20)
+        v.setSpacing(12)
+        v.addWidget(_lb("招待を作る", "H2"))
+        self.box = RoleServersBox(servers, "operator", [])
+        v.addWidget(self.box)
+        row = QHBoxLayout()
+        row.addWidget(_lb("期限", "Muted"))
+        self.hours = QComboBox()
+        for label, h in HOURS:
+            self.hours.addItem(label, h)
+        self.hours.setCurrentIndex(1)
+        row.addWidget(self.hours)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addLayout(_ok_cancel(self, "作る", self.accept))
+
+    def values(self) -> dict:
+        role, servers = self.box.value()
+        return {"role": role, "servers": servers, "hours": self.hours.currentData()}
 
 
 def _ok_cancel(dlg: QDialog, ok_text: str, on_ok) -> QHBoxLayout:

@@ -56,3 +56,35 @@ def test_names_are_plain_text(qapp) -> None:
 def test_is_internet_ip() -> None:
     assert is_internet_ip("8.8.4.4") and not is_internet_ip("192.168.1.2") and not is_internet_ip("100.64.0.5")
     assert not is_internet_ip("bad") and not is_internet_ip("::1")
+
+
+def test_invite_dialog_defaults(qapp) -> None:
+    from mcsm.ui.account_tab import InviteDialog
+
+    d = InviteDialog(None, ["survival", "creative"])
+    assert d.values() == {"role": "operator", "servers": [], "hours": 24}
+
+
+def test_invite_posts_role(qapp, monkeypatch) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from mcsm.ui.account_tab import InviteDialog
+
+    def fake_exec(self):
+        self.box.role_btn["viewer"].setChecked(True)
+        self.hours.setCurrentIndex(2)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(InviteDialog, "exec", fake_exec)
+    calls = []
+
+    class C(Ctl):
+        servers = {"survival": 1}
+
+        def call(self, *a, **k):
+            calls.append(a)
+
+    t = AccountTab(C())
+    t._got({"accounts": [_acc("o", "boss", owner=True)], "bans": []})
+    t._add()
+    assert calls == [("POST", "/web/invites", {"role": "viewer", "servers": [], "hours": 168})]
