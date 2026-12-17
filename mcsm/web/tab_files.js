@@ -17,13 +17,21 @@ const para = (t) => el("p", {}, t);
 const fieldOf = (text, input) => el("label", { class: "f" }, text, input);
 
 // ================= 共通: 仕事・アップロード =================
-// 仕事(取り込み・書き出し・導入など)が終わるまで見守る。お知らせではなく問い合わせなので、画面が描き直されても続く
-export async function watchJob(id, onProgress) {
+// 仕事(取り込み・書き出し・導入など)が終わるまで見守る。お知らせではなく問い合わせ。
+// isAlive() が false になったら(タブを離れたら)やめて { state: "left" }。仕事が一覧から消えた・一覧を取れ続けないときは「状態が分かりません」
+const UNKNOWN = { state: "unknown", message: "状態が分かりません" };
+const MAX_FAILS = 10;
+export async function watchJob(id, onProgress, isAlive = () => true) {
+  let fails = 0;
   for (;;) {
     await new Promise((r) => setTimeout(r, 800));
+    if (!isAlive()) return { state: "left", message: "" };
     let j;
-    try { j = ((await api("GET", "/jobs")).jobs || []).find((x) => x.id === id); } catch (_) { continue; } // 401 は api がログイン画面へ
-    if (!j) return { state: "done", message: "" }; // 一覧にない=もう片付いた。結果は取り直した一覧で分かる
+    try { j = ((await api("GET", "/jobs")).jobs || []).find((x) => x.id === id); fails = 0; } catch (_) { // 401 は api がログイン画面へ
+      if (++fails >= MAX_FAILS) return UNKNOWN;
+      continue;
+    }
+    if (!j) return UNKNOWN;
     if (j.state !== "running") return j;
     if (onProgress) onProgress(j);
   }
@@ -63,9 +71,10 @@ export function progressBox() {
   const follow = async (job, text) => {
     stop.classList.add("hidden");
     show(text, 0);
-    const j = await watchJob(job.id, (x) => show(x.stage ? `${text}: ${x.stage}` : text, x.percent, x.percent ? x.percent + "%" : ""));
+    const j = await watchJob(job.id, (x) => show(x.stage ? `${text}: ${x.stage}` : text, x.percent, x.percent ? x.percent + "%" : ""), () => node.isConnected);
     end();
-    if (j.state === "error" || j.state === "cancelled") { toast(j.message || "うまくいきませんでした"); return false; }
+    if (j.state === "left") return false;
+    if (j.state !== "done") { toast(j.message || "うまくいきませんでした"); return false; }
     return true;
   };
   // 送って、PC の仕事(jobText)があればそれが終わるまで見守る。うまくいったら PC の返事、だめなら null
@@ -98,9 +107,9 @@ function picker(accept, onFile) {
   return { input, zone, open: () => input.click() };
 }
 
-// node にファイルを落としたら onFile(file)
-function dropOn(node, onFile) {
-  const isFile = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+// node にファイルを落としたら onFile(file)。つながっていないとき・ok() が false のときは受けない(.needs-online と同じ)
+function dropOn(node, onFile, ok = () => true) {
+  const isFile = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files") && state.online && ok();
   node.addEventListener("dragover", (e) => { if (isFile(e)) { e.preventDefault(); node.classList.add("over"); } });
   node.addEventListener("dragleave", (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove("over"); });
   node.addEventListener("drop", (e) => {
@@ -319,6 +328,7 @@ export function pluginsTab(body, name) {
     if (!d) return;
     if (!pack && !d.hybrid) which = "plugins";
     const vanilla = !pack && d.vanilla;
+    zone.classList.toggle("hidden", !canAdd());
     q.placeholder = `${word()}を検索`;
     pick.input.accept = exts().join();
     const sw = (items2, cur, set) => el("div", { class: "seg" }, items2.map(([k, t]) => el("button", { type: "button", "aria-pressed": String(k === cur), onclick: () => set(k) }, t)));
@@ -351,9 +361,13 @@ export function pluginsTab(body, name) {
     if (r && alive(body)) { d = r; draw(); }
   };
   body.append(pick.input, up.node, top, req, notice, el("div", { class: "fr" }, el("div", { class: "grow" }, q), fk, so), empty, list);
+  // Vanilla はプラグインを使えないので、落とす場所は出さない
+  const canAdd = () => adm && !!d && (pack || !d.vanilla);
+  const zone = pick.zone(`${pack ? "アドオン(.mcpack・.mcaddon・.zip)" : "プラグイン・Mod のファイル"}をここに落とすか、押して選ぶと追加します(200MB まで)`);
+  zone.classList.add("hidden");
   if (adm) {
-    body.append(pick.zone(`${pack ? "アドオン(.mcpack・.mcaddon・.zip)" : "プラグイン・Mod のファイル"}をここに落とすか、押して選ぶと追加します(200MB まで)`));
-    dropOn(body, addFile);
+    body.append(zone);
+    dropOn(body, addFile, canAdd);
   }
   load();
   return { onEvent: (e) => { if (e.type === "state") draw(); }, refresh: load };
@@ -409,14 +423,15 @@ function openMarket(name, d, srcs, mods, up, done) {
     current = p;
     det.querySelector("h3").textContent = p.title;
     det.querySelector(".mk-desc").textContent = p.description || "";
-    page.classList.toggle("hidden", !/^https?:\/\//.test(p.page_url || ""));
-    if (p.page_url) page.href = p.page_url;
+    const web = /^https?:\/\//.test(p.page_url || "");
+    page.classList.toggle("hidden", !web);
+    if (web) page.href = p.page_url;
     inst.disabled = true;
     ver.replaceChildren(el("option", {}, "バージョンを調べています…"));
     depBox.replaceChildren();
     note.textContent = "";
     try {
-      const r = await api("GET", `/servers/${enc(name)}/market/releases?source=${p.source}&project_id=${enc(p.id)}${w}`);
+      const r = await api("GET", `/servers/${enc(name)}/market/releases?source=${enc(p.source)}&project_id=${enc(p.id)}${w}`);
       if (current !== p) return;
       rel = r;
       if (!r.releases.length) {
