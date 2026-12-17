@@ -88,3 +88,38 @@ def test_invite_posts_role(qapp, monkeypatch) -> None:
     t._got({"accounts": [_acc("o", "boss", owner=True)], "bans": []})
     t._add()
     assert calls == [("POST", "/web/invites", {"role": "viewer", "servers": [], "hours": 168})]
+
+
+def test_where_text() -> None:
+    from mcsm.ui.web_tab import where_text
+
+    assert where_text("192.168.1.5") == "192.168.1.5(家の中)"
+    assert where_text("8.8.4.4") == "8.8.4.4(家の外)" and where_text("") == ""
+
+
+def test_cancelled_invite_makes_no_request(qapp, monkeypatch) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from mcsm.ui.account_tab import InviteDialog
+
+    monkeypatch.setattr(InviteDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+    calls = []
+
+    class C(Ctl):
+        def call(self, *a, **k):
+            calls.append(a)
+
+    t = AccountTab(C())
+    t._got({"accounts": [_acc("o", "boss", owner=True)], "bans": []})
+    t._add()
+    assert calls == []
+
+
+def test_save_qr_failure_warns(qapp, monkeypatch) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    warned = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("/nonexistent-dir/x.png", ""))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    AccountTab(Ctl())._save_qr("http://x")
+    assert warned

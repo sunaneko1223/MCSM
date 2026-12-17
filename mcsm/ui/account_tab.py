@@ -5,7 +5,6 @@ BAN・解除・オーナーの操作はこの PC の画面からだけ。
 
 from __future__ import annotations
 
-import ipaddress
 import time
 from typing import TYPE_CHECKING
 
@@ -28,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .web_tab import ROLE_COLOR, RoleServersBox, ask_role, qr_label
+from .web_tab import ROLE_COLOR, RoleServersBox, ask_role, is_internet_ip, qr_label
 from .widgets import Fold
 from .widgets import wrap_label as _lb
 
@@ -46,16 +45,6 @@ def _plain(text: str, obj: str | None = None) -> QLabel:
 def _ago(t: float) -> str:
     s = time.time() - (t or 0)
     return "今" if s < 90 else f"{int(s // 60)}分前" if s < 3600 else f"{int(s // 3600)}時間前" if s < 86400 else f"{int(s // 86400)}日前"
-
-
-def is_internet_ip(ip: str) -> bool:
-    """画面の目安(IP BAN のチェックを出すか)。最後に決めるのはコア。"""
-    try:
-        a = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    tailnet = a.version == 4 and a in ipaddress.ip_network("100.64.0.0/10")
-    return not (a.is_private or a.is_loopback or a.is_link_local or tailnet)
 
 
 def _clear(lay) -> None:
@@ -250,8 +239,8 @@ class AccountTab(QScrollArea):
             dlg = InviteDialog(self, list(self.ctl.servers))
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 body = dlg.values()
-                self.invite_hours = dict((h, label) for label, h in HOURS)[body["hours"]]
-                self.ctl.call("POST", "/web/invites", body, on=self._show_invite, on_err=self._err)
+                period = dlg.hours.currentText()
+                self.ctl.call("POST", "/web/invites", body, on=lambda d: self._show_invite(d, period), on_err=self._err)
 
     def _pw_dialog(self, title: str, with_name: bool) -> tuple[str, str] | None:
         dlg = QDialog(self)
@@ -371,7 +360,7 @@ class AccountTab(QScrollArea):
             body = {"code": code.text().strip(), "account": a["id"]}
             self.ctl.call("POST", "/discord/links", body, on=self._done("Discord とつなぎました"), on_err=self._err)
 
-    def _show_invite(self, d: dict) -> None:
+    def _show_invite(self, d: dict, period: str = "24時間") -> None:
         url = (d.get("urls") or [""])[0]
         dlg = QDialog(self)
         dlg.setWindowTitle("招待リンク")
@@ -395,7 +384,7 @@ class AccountTab(QScrollArea):
             _lb(
                 "相手に送るか、QR を読んでもらってください(ブラウザでもアプリでも開けます)。"
                 "名前とパスワードを決めたあと、この PC で許可すると使えるようになります。\n"
-                f"・{getattr(self, 'invite_hours', '24時間')}・1人だけ使えます\n" + where,
+                f"・{period}・1人だけ使えます\n" + where,
                 "RowDesc",
             )
         )
@@ -419,10 +408,13 @@ class AccountTab(QScrollArea):
 
     def _save_qr(self, url: str) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "QR を保存", "mcsm-invite.png", "PNG (*.png)")
+        if not path:
+            return
         pm = qr_label(url, 400).pixmap()
-        if path and pm is not None and not pm.isNull():
-            pm.save(path, "PNG")
-            self.ctl.toast("保存しました")
+        if pm is None or pm.isNull() or not pm.save(path, "PNG"):
+            QMessageBox.warning(self, "QR を保存", "保存できませんでした。")
+            return
+        self.ctl.toast("保存しました")
 
 
 HOURS = (("1時間", 1), ("24時間", 24), ("7日", 168))

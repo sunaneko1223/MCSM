@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
@@ -37,6 +38,21 @@ ROLES = (("admin", "管理者", "すべての操作(サーバーの作成・削�
          ("operator", "オペレーター", "起動・停止・コマンド・プレイヤー管理・バックアップ"),
          ("viewer", "見るだけ", "状態・コンソール・プレイヤー・モニターを見るだけ"))  # fmt: skip
 ROLE_COLOR = {"admin": "#60a5fa", "operator": "#8b5cf6", "viewer": "#64748b"}
+
+
+def is_internet_ip(ip: str) -> bool:
+    """画面の目安(IP BAN のチェックを出すか)。最後に決めるのはコア。"""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    tailnet = a.version == 4 and a in ipaddress.ip_network("100.64.0.0/10")
+    return not (a.is_private or a.is_loopback or a.is_link_local or tailnet)
+
+
+def where_text(ip: str) -> str:
+    """場所の表示。アドレスのあとに 家の中 / 家の外 を付ける。"""
+    return f"{ip}({'家の外' if is_internet_ip(ip) else '家の中'})" if ip else ""
 
 
 def qr_label(text: str, px: int = 150) -> QLabel:
@@ -166,7 +182,7 @@ class WebApproveDialog(QDialog):
         g.setHorizontalSpacing(16)
         code = str(p.get("code", ""))
         for i, (k, val) in enumerate(
-            (("名前" if account else "アカウント", p.get("name", "")), ("端末", p.get("label", "")), ("場所", p.get("ip", "")),
+            (("名前" if account else "アカウント", p.get("name", "")), ("端末", p.get("label", "")), ("場所", where_text(p.get("ip", ""))),
              ("確認コード", f"{code[:3]} {code[3:]}"))
         ):  # fmt: skip
             g.addWidget(_lb(k, "Muted"), i, 0)

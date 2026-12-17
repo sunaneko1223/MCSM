@@ -587,7 +587,9 @@ class MainWindow(QMainWindow):
         from .web_tab import ask_role
 
         if p.get("kind") == "account" and p.get("account"):
-            who = " ・ ".join(x for x in (p.get("label"), p.get("ip")) if x)
+            from .web_tab import where_text
+
+            who = " ・ ".join(x for x in (p.get("label"), where_text(p.get("ip", ""))) if x)
             title = f"{p.get('name', '')} の権限" + (f"({who})" if who else "")
             got = ask_role(self, title, list(self.servers), p.get("role", "viewer"), p.get("servers", []))
             if got is not None:
