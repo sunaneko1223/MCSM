@@ -505,11 +505,16 @@ class WebAuth:
                     d["session"] = False  # 漏れたときのために、全部の端末でログインし直してもらう
             self._save()
 
-    def change_own_password(self, account_id: str, current: str, new: str, keep_device_id: str) -> None:
-        """自分のパスワードを変える。いま使っている端末以外はログインし直し。"""
+    def change_own_password(self, account_id: str, current: str, new: str, keep_device_id: str, ip: str = "") -> None:
+        """自分のパスワードを変える。いま使っている端末以外はログインし直し。間違いはログインと同じ数え方で止める。"""
         with self._lock:
             acc = self._acc(account_id)
+            keys = self._fail_keys(acc["name"], ip)
+            for key, limit in keys:
+                self._check_fails(key, limit)
             if len(current or "") > MAX_PASSWORD or not check_password(current or "", acc["pw"]):
+                for key, _ in keys:
+                    self._fail(key)
                 raise AuthError("bad_password", "今のパスワードが違います")
             self._check_pw(new)
             acc["pw"] = hash_password(new)

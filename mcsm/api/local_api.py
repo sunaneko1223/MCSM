@@ -334,6 +334,12 @@ class WebCertBody(BaseModel):
     key_b64: str | None = None
 
 
+class WebInviteBody(BaseModel):
+    role: str = "viewer"
+    servers: list[str] | str = []
+    hours: int = 24
+
+
 class WebDecideBody(BaseModel):
     approve: bool
     role: str | None = None
@@ -1290,8 +1296,9 @@ def create_app(
         return webauth.overview()
 
     @app.post("/api/v1/web/invites", dependencies=[r])
-    async def web_invite():
-        tok = webauth.create_invite()
+    async def web_invite(body: WebInviteBody | None = None):
+        b = body or WebInviteBody()
+        tok = webauth.create_invite(b.role, b.servers, b.hours)
         ext = web_box["ext"].urls()  # インターネットから使えるなら、そのアドレスを先に(QR はいちばん上)
         tsu = web_box["ts"].urls()
         ext = [*ext, *([tsu["funnel"]] if tsu["funnel"] else [])]

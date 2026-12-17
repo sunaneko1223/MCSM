@@ -69,25 +69,116 @@ def test_invite_to_ban_flow(tmp_path, monkeypatch) -> None:
     assert other.get(f"/web/api/auth/invite/{inv2}", headers=w).status_code == 200
 
 
-def test_web_admin_cannot_touch_owner_devices(tmp_path, monkeypatch) -> None:
+def test_web_owner_cannot_touch_own_pending_devices(tmp_path, monkeypatch) -> None:
     auth, pc, web = _setup(tmp_path, monkeypatch)
     h = {"Authorization": "Bearer t"}
     w = {"x-mcsm": "1"}
     pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
-    # 友達を管理者にする
-    admin = TestClient(web, client=("192.168.1.5", 1234))
-    inv = pc.post("/api/v1/web/invites", json={}, headers=h).json()["token"]
-    admin.post("/web/api/auth/signup", json={"invite": inv, "name": "friend", "password": "correct-horse"}, headers=w)
-    p = auth.data["pending"][0]
-    pc.post(f"/api/v1/web/pending/{p['id']}", json={"approve": True, "role": "admin", "servers": "*"}, headers=h)
-    # オーナーが別の端末からログイン → 許可待ち
-    owner_phone = TestClient(web, client=("192.168.1.6", 1234))
-    r = owner_phone.post("/web/api/auth/login", json={"name": "boss", "password": "correct-horse"}, headers=w)
-    assert r.json()["state"] == "pending"
+    # オーナーの 1 台目の端末を PC で許可する
+    first = TestClient(web, client=("192.168.1.5", 1234))
+    first.post("/web/api/auth/login", json={"name": "boss", "password": "correct-horse"}, headers=w)
+    pc.post(f"/api/v1/web/pending/{auth.data['pending'][-1]['id']}", json={"approve": True}, headers=h)
+    # 2 台目 → 許可待ち。Web のオーナーでも、オーナーの端末は PC からだけ
+    second = TestClient(web, client=("192.168.1.6", 1234))
+    assert second.post("/web/api/auth/login", json={"name": "boss", "password": "correct-horse"}, headers=w).json()["state"] == "pending"
     op = next(x for x in auth.data["pending"] if x["account"] == auth.owner_id())
-    r = admin.post(f"/web/api/v1/web/pending/{op['id']}", json={"approve": False}, headers=w)
-    assert r.status_code == 403
+    r = first.post(f"/web/api/v1/web/pending/{op['id']}", json={"approve": False}, headers=w)
+    assert r.status_code == 403 and r.json()["error"] == "pc_only"
     pc.post(f"/api/v1/web/pending/{op['id']}", json={"approve": True}, headers=h)
-    r = admin.delete(f"/web/api/v1/web/devices/{op['device']}", headers=w)
-    assert r.status_code == 403
+    r = first.delete(f"/web/api/v1/web/devices/{op['device']}", headers=w)
+    assert r.status_code == 403 and r.json()["error"] == "pc_only"
     assert any(d["id"] == op["device"] for d in auth.data["devices"])
+
+
+def _friend(auth, pc, web, h, name="friend", ip="192.168.1.5", role="admin"):
+    """招待 → 作成 → 許可。ログイン済みの端末を返す。"""
+    w = {"x-mcsm": "1"}
+    c = TestClient(web, client=(ip, 1234))
+    inv = pc.post("/api/v1/web/invites", json={}, headers=h).json()["token"]
+    c.post("/web/api/auth/signup", json={"invite": inv, "name": name, "password": "correct-horse"}, headers=w)
+    p = auth.data["pending"][-1]
+    pc.post(f"/api/v1/web/pending/{p['id']}", json={"approve": True, "role": role, "servers": "*"}, headers=h)
+    return c
+
+
+def test_admin_who_is_not_owner_gets_403(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    admin = _friend(auth, pc, web, h)
+    r = admin.get("/web/api/v1/web/overview", headers=w)
+    assert r.status_code == 403 and r.json()["error"] == "forbidden"
+    owner = TestClient(web, client=("192.168.1.6", 1234))
+    assert owner.post("/web/api/auth/login", json={"name": "boss", "password": "correct-horse"}, headers=w).json()["state"] == "pending"
+    pc.post(f"/api/v1/web/pending/{auth.data['pending'][-1]['id']}", json={"approve": True}, headers=h)
+    assert owner.get("/web/api/v1/web/overview", headers=w).status_code == 200
+
+
+def test_invite_page_shows_role_only_when_usable(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    phone = TestClient(web, client=("192.168.1.5", 1234))
+    inv = pc.post("/api/v1/web/invites", json={"role": "operator"}, headers=h).json()["token"]
+    r = phone.get(f"/web/api/auth/invite/{inv}").json()
+    assert r["ok"] and r["role"] == "operator" and r["role_label"] == "オペレーター"
+    phone.post("/web/api/auth/signup", json={"invite": inv, "name": "friend", "password": "correct-horse"}, headers=w)
+    r = phone.get(f"/web/api/auth/invite/{inv}").json()
+    assert r["ok"] is False and "role" not in r
+
+
+def test_login_without_remember_sets_session_cookie(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    c = _friend(auth, pc, web, h)  # 許可済みの端末(cookie 付き)
+    r = c.post("/web/api/auth/login", json={"name": "friend", "password": "correct-horse", "remember": False}, headers=w)
+    assert r.status_code == 200 and "max-age" not in r.headers["set-cookie"].lower()
+    r = c.post("/web/api/auth/login", json={"name": "friend", "password": "correct-horse"}, headers=w)
+    assert "max-age" in r.headers["set-cookie"].lower()
+
+
+def test_me_password_and_devices(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    c = _friend(auth, pc, web, h)
+    r = c.post("/web/api/me/password", json={"current": "nope", "new": "another-horse-9"}, headers=w)
+    assert r.status_code == 400 and r.json()["error"] == "bad_password"
+    assert c.post("/web/api/me/password", json={"current": "correct-horse", "new": "another-horse-9"}, headers=w).status_code == 200
+    d = c.get("/web/api/me/devices").json()
+    assert d["current"] in [x["id"] for x in d["devices"]]
+    r = c.delete(f"/web/api/me/devices/{d['current']}", headers=w)
+    assert r.status_code == 400 and r.json()["error"] == "invalid"
+
+
+def test_me_password_wrong_attempts_lock(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    c = _friend(auth, pc, web, h)
+    for _ in range(5):
+        assert c.post("/web/api/me/password", json={"current": "nope", "new": "another-horse-9"}, headers=w).status_code == 400
+    r = c.post("/web/api/me/password", json={"current": "correct-horse", "new": "another-horse-9"}, headers=w)
+    assert r.status_code == 429 and r.json()["error"] == "locked"
+
+
+def test_me_endpoints_need_login(tmp_path, monkeypatch) -> None:
+    _, _, web = _setup(tmp_path, monkeypatch)
+    c = TestClient(web, client=("192.168.1.5", 1234))
+    assert c.get("/web/api/me/devices").status_code == 401
+    assert c.post("/web/api/me/password", json={}, headers={"x-mcsm": "1"}).status_code == 401
+
+
+def test_manifest_has_pc_name(tmp_path, monkeypatch) -> None:
+    _, _, web = _setup(tmp_path, monkeypatch)
+    r = TestClient(web).get("/manifest.json")
+    assert r.status_code == 200 and "manifest+json" in r.headers["content-type"]
+    from mcsm.services.server_service import ServerService
+
+    assert r.json()["short_name"] == ServerService.pc_name()
+    assert TestClient(web).get("/static/icon-192.png").status_code == 200

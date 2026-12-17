@@ -107,3 +107,17 @@ def test_invite_check_returns_pc_id_and_refuses_banned_device(tmp_path) -> None:
 def test_status_returns_pc_id_before_login(tmp_path) -> None:
     auth, c = _web(tmp_path, ip="192.168.1.5")
     assert c.get("/web/api/auth/status").json()["pc_id"] == auth.pc_id()
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/web/overview"), ("POST", "/web/invites"), ("POST", "/web/pending/x"),
+    ("PUT", "/web/accounts/x"), ("DELETE", "/web/accounts/x"), ("DELETE", "/web/devices/x"),
+    ("POST", "/web/accounts/x/ban"), ("DELETE", "/web/bans/x"), ("PUT", "/web/accounts/x/password"),
+])
+def test_web_management_is_owner_only(method, path) -> None:
+    assert web_api.rule_for(method, path)[0] == web_api.OWNER
+
+
+@pytest.mark.parametrize("method,path", [("POST", "/servers/a/icon"), ("GET", "/system"), ("POST", "/plan")])
+def test_parity_routes_need_admin(method, path) -> None:
+    assert web_api.rule_for(method, path)[0] == web_api.ADMIN
