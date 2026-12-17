@@ -25,13 +25,13 @@ export function toast(text) {
   setTimeout(() => d.remove(), 3500);
 }
 
-// buttons: [{text, cls?, value: () => 返す値}]。キャンセルか外を押すと null
-export function modal(title, body, buttons) {
+// buttons: [{text, cls?, value: () => 返す値}]。キャンセル(閉じる)か外を押すと null
+export function modal(title, body, buttons, cancelText = "キャンセル") {
   return new Promise((res) => {
     const bg = el("div", { class: "modal-bg" });
     const close = (v) => { bg.remove(); res(v); };
     const row = el("div", { class: "modal-btns" },
-      el("button", { onclick: () => close(null) }, "キャンセル"),
+      el("button", { onclick: () => close(null) }, cancelText),
       ...(buttons || []).map((b) => el("button", { class: b.cls || "pri", onclick: () => close(b.value()) }, b.text)));
     bg.append(el("div", { class: "modal", role: "dialog", "aria-modal": "true" }, el("h3", {}, title), body, row));
     bg.addEventListener("click", (e) => { if (e.target === bg) close(null); });

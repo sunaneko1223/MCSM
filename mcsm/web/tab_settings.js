@@ -328,8 +328,9 @@ function launchSection(name, d, body, reload) {
   presets.classList.toggle("hidden", dis);
 
   async function save() {
-    if ((rt === "java" && !xms.valid()) || (rt !== "native" && !xmx.valid())) return; // 見えている欄が空・0 なら保存しない(入力の途中)
-    if (xms.get() > xmx.get()) { note.textContent = "最小メモリは最大メモリ以下にしてください(この状態では保存しません)。"; note.classList.add("c-warn"); return; }
+    const warn = (t) => { note.textContent = t; note.classList.add("c-warn"); };
+    if ((rt === "java" && !xms.valid()) || (rt !== "native" && !xmx.valid())) { warn("メモリを入れてください(空・0 のままでは保存しません)。"); return; }
+    if (xms.get() > xmx.get()) { warn("最小メモリは最大メモリ以下にしてください(この状態では保存しません)。"); return; }
     note.textContent = IDLE_NOTE;
     note.classList.remove("c-warn");
     const edited = { xms_mb: xms.get(), xmx_mb: xmx.get(), java_path: java.value, jvm_args: args.value.split(/\s+/).filter(Boolean), priority: prio.value, auto_restart: auto.checked };

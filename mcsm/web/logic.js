@@ -246,3 +246,26 @@ export function suggestMemory(players, type) {
   const base = players <= 5 ? 2048 : players <= 10 ? 3072 : players <= 20 ? 4096 : 6144;
   return base + (["fabric", "legacy_fabric", "forge", "neoforge", "quilt"].includes(type) ? 1024 : 0);
 }
+
+// ---------- アカウント(Windows 版の account_tab と同じ) ----------
+export const deviceIcon = (label) => (String(label || "").startsWith("MCSMアプリ") ? "📱" : "🌐");
+export const serversText = (s) => (s === "*" ? "すべて" : (s || []).join("・") || "なし");
+
+// IP BAN のチェックを出すか(web_tab.is_internet_ip の目安。最後に決めるのは PC)
+function isInternetIp(ip) {
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip);
+  if (v4) {
+    const [a, b] = [+v4[1], +v4[2]];
+    return !(a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168)
+      || (a === 169 && b === 254) || (a === 100 && b >= 64 && b < 128));
+  }
+  if (!ip.includes(":")) return false;
+  const h = ip.toLowerCase();
+  return !(h === "::1" || h === "::" || /^fe[89ab]/.test(h) || /^f[cd]/.test(h));
+}
+export const internetIps = (devices) => [...new Set((devices || []).map((d) => String(d.ip || "")).filter(isInternetIp))].sort();
+
+// Web から選べる役割(管理者にするのは PC の MCSM から)。[値, 名前, 説明]
+export const WEB_ROLES = [["operator", "オペレーター", "起動・停止・コマンド・プレイヤー管理・バックアップ"],
+  ["viewer", "見るだけ", "状態・コンソール・プレイヤー・モニターを見るだけ"]];
+export const webRole = (role) => (WEB_ROLES.some((r) => r[0] === role) ? role : "viewer");

@@ -187,3 +187,24 @@ test("viewKey ignores server names on the create page (a new server must not res
   const c = { page: "create" };
   assert.equal(L.viewKey(c, ["s1"]), L.viewKey(c, ["s1", "web1"]));
 });
+test("device icon: app or browser", () => {
+  assert.equal(L.deviceIcon("MCSMアプリ (Pixel 8)"), "📱");
+  assert.equal(L.deviceIcon("Chrome (Windows)"), "🌐");
+  assert.equal(L.deviceIcon(""), "🌐");
+});
+test("servers text like account_tab", () => {
+  assert.equal(L.serversText("*"), "すべて");
+  assert.equal(L.serversText(["a", "b"]), "a・b");
+  assert.equal(L.serversText([]), "なし");
+});
+test("internet ips for IP ban: no LAN, loopback, tailnet, dupes", () => {
+  const devs = ["8.8.4.4", "192.168.1.5", "10.0.0.2", "172.16.3.1", "127.0.0.1", "100.70.1.2", "169.254.1.1", "8.8.4.4", "1.1.1.1", "::1", "fe80::1", "fd00::1", "2400:4050::1", "bad"]
+    .map((ip) => ({ ip }));
+  assert.deepEqual(L.internetIps(devs), ["1.1.1.1", "2400:4050::1", "8.8.4.4"]);
+  assert.deepEqual(L.internetIps(undefined), []);
+});
+test("web invite roles never include admin", () => {
+  assert.deepEqual(L.WEB_ROLES.map((r) => r[0]), ["operator", "viewer"]);
+  assert.equal(L.webRole("admin"), "viewer");
+  assert.equal(L.webRole("operator"), "operator");
+});

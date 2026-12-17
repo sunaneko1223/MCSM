@@ -2,14 +2,20 @@
    画面を作り直すのは、ページ・サーバー・タブか、サーバーの名前の組が変わったときだけ
    (コンソールの入力・スクロール・書きかけの欄を消さないため)。ほかの知らせは、今のページがその場で直す。 */
 import { bootAuth } from "./auth.js";
+import { renderAccount } from "./account.js";
 import { api, el, events, state } from "./core.js";
 import { renderCreate } from "./create.js";
 import { parseRoute, routeHash, viewKey } from "./logic.js";
+import { renderRemote } from "./remote.js";
 import { renderServer } from "./server.js";
 import { applyOnline, openTabs, refreshTabs, renderShell } from "./shell.js";
 
 let shown = ""; // 今出している画面の viewKey
 let page = null; // 今のページ { onEvent?(d), refresh?() }
+
+// まだ作っていないページ(サーバー一覧)の仮の札
+const todo = (title) => (main) => main.append(el("div", { class: "head" }, el("h2", {}, title)),
+  el("div", { class: "card muted" }, "この画面はこれから作ります。"));
 
 async function loadServers() {
   try {
@@ -30,10 +36,6 @@ function reloadServer(name) {
   }, 300));
 }
 
-// ページの中身は Task 12 までに作る。それまでの仮の札
-const todo = (title) => (main) => main.append(el("div", { class: "head" }, el("h2", {}, title)),
-  el("div", { class: "card muted" }, "この画面はこれから作ります。"));
-
 // 作り直したら true
 function render() {
   const r = parseRoute(location.hash);
@@ -47,8 +49,8 @@ function render() {
   if (key === shown) return false;
   shown = key;
   page = null;
-  const title = { list: "サーバー一覧", account: "アカウント", remote: "API & Remote", create: "サーバーを作成" }[r.page];
-  renderShell(r, (main) => { page = r.page === "server" ? renderServer(main, r) : r.page === "create" ? renderCreate(main) : todo(title)(main) || null; });
+  const pages = { server: (m) => renderServer(m, r), create: renderCreate, account: renderAccount, remote: renderRemote };
+  renderShell(r, (main) => { page = (pages[r.page] || todo("サーバー一覧"))(main) || null; });
   return true;
 }
 
@@ -68,6 +70,7 @@ function onEvent(d) {
   }
   if (d.type === "servers") { reloadAll(); return; }
   if (d.type === "job") { if (page && page.onJob) page.onJob(d.job); return; } // 作成中のビルドの出力
+  if (d.type === "web_pending") { if (page && page.onEvent) page.onEvent(d); return; } // 新しい端末(API & Remote の許可待ち)
   const s = d.server && state.servers[d.server];
   if (!s) return;
   if (d.type === "state") { s.state = d.new; refreshTabs(); reloadServer(d.server); }

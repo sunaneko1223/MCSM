@@ -115,6 +115,21 @@ def test_admin_who_is_not_owner_gets_403(tmp_path, monkeypatch) -> None:
     assert owner.get("/web/api/v1/web/overview", headers=w).status_code == 200
 
 
+def test_owner_can_manage_from_web(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    owner = TestClient(web, client=("192.168.1.6", 1234))
+    owner.post("/web/api/auth/login", json={"name": "boss", "password": "correct-horse"}, headers=w)
+    pc.post(f"/api/v1/web/pending/{auth.data['pending'][-1]['id']}", json={"approve": True}, headers=h)
+    assert owner.get("/web/api/v1/web/overview", headers=w).status_code == 200
+    r = owner.post("/web/api/v1/web/invites", json={"role": "viewer", "servers": [], "hours": 1}, headers=w)
+    assert r.status_code == 200 and r.json()["token"]
+    r = owner.post("/web/api/v1/web/invites", json={"role": "admin"}, headers=w)
+    assert r.status_code == 403 and r.json()["error"] == "pc_only"
+
+
 def test_invite_page_shows_role_only_when_usable(tmp_path, monkeypatch) -> None:
     auth, pc, web = _setup(tmp_path, monkeypatch)
     h = {"Authorization": "Bearer t"}

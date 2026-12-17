@@ -256,7 +256,7 @@ export function renderCreate(main) {
     if (!jv || !jv.box.isConnected) return;
     const i = w.javaInfo, kids = [];
     if (w.javaJob) {
-      kids.push(el("div", { class: "grow" }, el("div", { class: "small" }, `Java をダウンロードしています: ${w.javaJob.text}`), el("div", { class: "bar" }, el("i", { style: `width:${w.javaJob.percent}%` })),
+      kids.push(el("div", { class: "grow" }, el("div", { class: "small" }, `Java をダウンロードしています: ${w.javaJob.text}`), el("div", { class: "bar" }, el("i", { style: `width:${Number(w.javaJob.percent) || 0}%` })),
         el("div", { class: "muted small" }, "ダウンロードが終わるまで「作成」は押せません")),
       el("button", { type: "button", onclick: () => w.javaJob.id && api("POST", `/jobs/${w.javaJob.id}/cancel`, {}).catch(() => {}) }, "取り消す"));
     } else if (!i) {
