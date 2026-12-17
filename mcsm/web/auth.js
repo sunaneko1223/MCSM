@@ -9,11 +9,14 @@ const ROLE_TEXT = {
 };
 
 let timers = [];
+let screenNo = 0; // frame() のたびに増える。遅れて届いた返事が、新しい画面を上書きしないための印
+let polling = false;
 const leave = () => { timers.forEach(clearInterval); timers = []; };
 
 // どの画面も、上にロゴと PC の名前
 function frame(cls, ...kids) {
   leave();
+  screenNo++;
   const pc = el("div", { class: "pc" }, "🖥 ", el("b", {}, state.pc || "PC"));
   const card = el("div", { class: "card " + cls }, el("div", { class: "logo" }, el("i"), "MCSM"), pc, ...kids);
   document.getElementById("root").replaceChildren(el("div", { class: "stage" }, el("div", { class: "box" }, card)));
@@ -43,7 +46,9 @@ function loginScreen(opt = {}) {
   const keep = el("input", { type: "checkbox", checked: true });
   const err = el("div", { class: "err", role: "alert" }, opt.err || "");
   const btn = el("button", { class: "pri" }, "ログイン");
-  const go = async () => {
+  const go = async (ev) => {
+    ev.preventDefault();
+    if (btn.disabled) return;
     btn.disabled = true;
     err.textContent = "";
     try {
@@ -56,17 +61,17 @@ function loginScreen(opt = {}) {
       else loginScreen({ err: e.message, name: name.value, expired: opt.expired });
     }
   };
-  btn.addEventListener("click", go);
-  pw.addEventListener("keydown", (ev) => ev.key === "Enter" && go());
   const note = opt.expired && el("div", { class: "note top" },
     lines("しばらく使っていなかったので、ログインが切れました。", "ログインすると、さっきの画面に戻ります。"));
   const foot = opt.err
     ? el("div", { class: "foot" }, el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); forgotScreen(); } }, "パスワードを忘れたとき"))
     : el("div", { class: "foot" }, lines("アカウントがない人は、PC の持ち主に", "招待リンク(QR)をもらってください"));
   frame("", note,
-    el("label", { class: "f" }, "名前", name), el("label", { class: "f" }, "パスワード", pw),
-    el("label", { class: "keep" }, keep, "この端末でログインしたままにする"),
-    err, btn, foot);
+    el("form", { onsubmit: go },
+      el("label", { class: "f" }, "名前", name), el("label", { class: "f" }, "パスワード", pw),
+      el("label", { class: "keep" }, keep, "この端末でログインしたままにする"),
+      err, btn),
+    foot);
   (opt.err ? pw : name).focus();
 }
 
@@ -112,9 +117,13 @@ function waitScreen(st, name) {
   tick();
   timers.push(setInterval(tick, 1000));
   timers.push(setInterval(async () => {
+    if (polling) return; // 前の問い合わせがまだ。重ねない
+    polling = true;
+    const mine = screenNo;
     let s;
     try { s = await auth("GET", "/status"); } catch (_) { return; } // 少し切れただけなら次で取り直す
-    if (s.state === "pending") return;
+    finally { polling = false; }
+    if (mine !== screenNo || s.state === "pending") return; // 待っているあいだに画面が変わった(やめる など)
     leave();
     if (s.state !== "ok") deniedScreen();
     else if (isAccount) doneScreen(s.account);

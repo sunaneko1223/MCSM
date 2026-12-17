@@ -49,7 +49,7 @@ body.offline::before { content: "PC の MCSM とつながっていません。�
 .stage { display: grid; place-items: center; min-height: 100vh; padding: 24px 16px; }
 .box { width: 100%; max-width: 400px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 26px 24px; }
-.card > button { width: 100%; margin-top: 8px; }
+.card > button, .card form > button { width: 100%; margin-top: 8px; }
 .logo { display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; font-size: 20px; }
 .logo i { width: 32px; height: 32px; border-radius: 7px; background: linear-gradient(135deg, #3b82f6, var(--accent)); }
 .pc { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 6px 0 20px; color: var(--muted); font-size: 13px; }

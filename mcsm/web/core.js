@@ -41,7 +41,7 @@ export function modal(title, body, buttons) {
 
 // ログインが切れたとき。今の画面を覚えて読み直すと、ログイン画面(「ログインが切れました」)になる
 export function onLoggedOut() {
-  sessionStorage.setItem("mcsm.back", location.hash);
+  sessionStorage.setItem("mcsm.back", location.hash || "#/");
   location.reload();
 }
 
