@@ -53,6 +53,7 @@ from ..core.ipv6 import global_ipv6 as _global_ipv6
 from ..core.manager import SaveHoldError, ServerManager, StartRefused
 from ..core.precheck import Problem, java_ok, port_in_use, read_port, read_port_v6
 from ..core.properties import PropertiesConflict, PropertiesFile
+from ..core.scheduler import BACKUP_FIELDS, TASK_FIELDS
 from ..core.state import ALLOWED_ACTIONS, State
 from ..core.trash import InUse, TrashUnavailable, delete_permanently, send_to_trash
 from ..core.ziputil import Cancelled as ZipCancelled
@@ -229,6 +230,7 @@ class ServerService:
         del self._managers[name]
         self._save()
         self.schedules.remove(name)
+        self._last.pop(name, None)
         self.bus.publish(ServersChanged())
 
     # ---- 設定(ステップ③) ----
@@ -404,7 +406,7 @@ class ServerService:
         auto = launch.get("auto_restart", m.launch.auto_restart)
         if not isinstance(auto, bool):
             raise ServiceError("invalid", "自動再起動の設定が正しくありません")
-        m.launch = LaunchConfig(java, m.launch.jar_name, xms, xmx, list(args), prio, auto)
+        m.launch = LaunchConfig(java, m.launch.jar_name, xms, xmx, list(args), prio, auto, list(m.launch.app_args))
         self._save()
         self._record(name, "launch", actor, before, asdict(m.launch), changes)
         self.bus.publish(ServersChanged())
@@ -413,9 +415,10 @@ class ServerService:
         """自動バックアップの設定。確かめられなければ ScheduleError。"""
         self._get(name)
         before = self.schedules.get(name)["backup"]
-        self._check_clash(name, "backup", before, d, base, force)
+        changes = {k: v for k, v in d.items() if k in BACKUP_FIELDS}  # 画面が送り返した PC 側の値(last_run など)は見ない
+        self._check_clash(name, "backup", before, changes, base, force)
         after = self.schedules.set_backup(name, d)
-        self._record(name, "backup", actor, before, after, d)
+        self._record(name, "backup", actor, before, after, changes)
         self.schedules_changed(name)
         return after
 
@@ -424,10 +427,11 @@ class ServerService:
         self._get(name)
         section = f"schedule:{task_id}"
         before = next((t for t in self.schedules.get(name)["tasks"] if t["id"] == task_id), {})
+        changes = {k: v for k, v in d.items() if k in TASK_FIELDS}
         if before:  # 消されていたら、競合ではなく「見つかりません」にする
-            self._check_clash(name, section, before, d, base, force)
+            self._check_clash(name, section, before, changes, base, force)
         after = self.schedules.update_task(name, task_id, d)
-        self._record(name, section, actor, before, after, d)
+        self._record(name, section, actor, before, after, changes)
         self.schedules_changed(name)
         return after
 
@@ -515,6 +519,7 @@ class ServerService:
         del self._managers[name]
         self._save()
         self.schedules.remove(name)
+        self._last.pop(name, None)
         self.bus.publish(ServersChanged())
         return {"trashed": not permanent}
 

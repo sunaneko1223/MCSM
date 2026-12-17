@@ -37,6 +37,11 @@ class ScheduleError(Exception):
     pass
 
 
+# 人が変えられる項目(競合を見るのはこれだけ。last_run・next_run など PC が書く値は入れない)
+TASK_FIELDS = ("enabled", "kind", "time", "days", "command", "notify_min", "only_empty")
+BACKUP_FIELDS = ("enabled", "mode", "hours", "time", "days", "skip_stopped", "keep", "max_days")
+
+
 def default_backup() -> dict:
     return {
         "enabled": False,

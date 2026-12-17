@@ -97,3 +97,52 @@ def test_last_change_follows_rename_and_note_skipped_when_nothing_changed(svc) -
     assert len(said) == 1 and svc.last_change("s1", "launch")["by"] == "friend"
     svc.rename_server("s1", "s2")
     assert svc.last_change("s2", "launch")["by"] == "friend" and svc.last_change("s1", "launch") is None
+
+
+def test_save_launch_keeps_app_args(tmp_path, monkeypatch) -> None:
+    for k in ("MCSM_HOME", "MCSM_SERVERS_ROOT", "MCSM_JAVA_ROOT", "MCSM_BACKUPS_ROOT"):
+        monkeypatch.setenv(k, str(tmp_path / k))
+    from mcsm.core.command import LaunchConfig
+    from mcsm.services.server_service import ServerService
+
+    s = ServerService(tmp_path / "servers.json")
+    (tmp_path / "p1").mkdir()
+    s.add_server("p1", tmp_path / "p1", LaunchConfig("java", app_args=["--skip-setup"]))
+    s.save_launch("p1", {"xmx_mb": 4096})
+    assert s._get("p1").launch.app_args == ["--skip-setup"]
+
+
+def test_last_change_cleared_when_server_removed(svc, tmp_path) -> None:
+    import asyncio
+
+    from mcsm.core.command import LaunchConfig
+
+    svc.save_launch("s1", {"xmx_mb": 4096}, actor="friend")
+    asyncio.run(svc.remove_server("s1"))
+    svc.add_server("s1", tmp_path / "s1", LaunchConfig("java"))
+    assert svc.last_change("s1", "launch") is None
+
+
+def test_last_change_cleared_when_server_deleted(svc, tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    from mcsm.services import server_service as ss
+
+    monkeypatch.setattr(ss, "send_to_trash", lambda p: None)
+    svc.save_launch("s1", {"xmx_mb": 4096}, actor="friend")
+    asyncio.run(svc.delete_server("s1"))
+    assert svc.last_change("s1", "launch") is None
+
+
+def test_echoed_server_fields_are_not_conflicts(svc) -> None:
+    from mcsm.core.scheduler import default_backup
+
+    view = default_backup() | {"next_run": 1.0}
+    svc.schedules.set_result("s1", None, True, "ok")  # PC が last_run などを書く
+    svc.save_backup_settings("s1", view | {"keep": 5}, base=view, actor="boss")
+    assert svc.last_change("s1", "backup")["changes"] == {"keep": [10, 5]}
+    t = svc.schedules.add_task("s1", {"kind": "restart", "time": "04:00", "days": [0]})
+    tv = t | {"kind_label": "再起動", "summary": "x", "when": "y", "next_run": 1.0}
+    svc.schedules.set_result("s1", t["id"], True, "ok")
+    svc.update_schedule("s1", t["id"], tv | {"time": "05:00"}, base=tv, actor="boss")
+    assert svc.last_change("s1", f"schedule:{t['id']}")["changes"] == {"time": ["04:00", "05:00"]}
