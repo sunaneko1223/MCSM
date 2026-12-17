@@ -300,3 +300,7 @@ pre.console { background: #0b0d11; color: #c9d1d9; border: 1px solid var(--line)
 .cbar.wrap { flex-wrap: wrap; align-items: center; }
 .badge { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: #fff; font-weight: 700; flex: none; }
 .badge.r-admin { background: #60a5fa; } .badge.r-operator { background: #8b5cf6; } .badge.r-viewer { background: #64748b; }
+
+/* ---------- サーバー一覧 ---------- */
+a.card.srv { display: flex; align-items: center; gap: 12px; color: var(--text); }
+a.card.srv:hover { text-decoration: none; border-color: var(--border); }

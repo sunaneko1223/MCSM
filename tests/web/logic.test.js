@@ -208,3 +208,16 @@ test("web invite roles never include admin", () => {
   assert.equal(L.webRole("admin"), "viewer");
   assert.equal(L.webRole("operator"), "operator");
 });
+
+test("server list summary and meta line", () => {
+  const a = { state: "RUNNING" }, b = { state: "STOPPED" };
+  assert.equal(L.listSummary([a, b, b]), "3台 ・ 稼働中 1台");
+  assert.equal(L.listSummary([]), "0台 ・ 稼働中 0台");
+  assert.equal(L.listMeta({ kind: { key: "paper" }, info: { version: "1.21.4" }, port: 25565 }), "paper 1.21.4 ・ ポート 25565");
+  assert.equal(L.listMeta({}), "ポート —");
+});
+test("server list state label shows missing folder", () => {
+  assert.equal(L.listState({ state: "STOPPED", state_label: "停止中", missing: true }), "フォルダなし");
+  assert.equal(L.listState({ state: "RUNNING", state_label: "稼働中", online: ["a", "b"] }), "稼働中 ・ 2人");
+  assert.equal(L.listState({ state: "STOPPED", state_label: "停止中", online: [] }), "停止中");
+});

@@ -269,3 +269,21 @@ export const internetIps = (devices) => [...new Set((devices || []).map((d) => S
 export const WEB_ROLES = [["operator", "オペレーター", "起動・停止・コマンド・プレイヤー管理・バックアップ"],
   ["viewer", "見るだけ", "状態・コンソール・プレイヤー・モニターを見るだけ"]];
 export const webRole = (role) => (WEB_ROLES.some((r) => r[0] === role) ? role : "viewer");
+
+// サーバー一覧(Windows 版の ServerListPage と同じ言葉): 「3台 ・ 稼働中 1台」
+export function listSummary(servers) {
+  return `${servers.length}台 ・ 稼働中 ${servers.filter((s) => s.state === "RUNNING").length}台`;
+}
+
+// 種類・バージョン・ポート
+export function listMeta(s) {
+  const kind = [(s.kind || {}).key, (s.info || {}).version].filter(Boolean).join(" ");
+  return (kind ? kind + " ・ " : "") + `ポート ${s.port || "—"}`;
+}
+
+// 状態の言葉。フォルダがないときはそう言う。遊んでいる人がいれば人数を足す
+export function listState(s) {
+  if (s.missing) return "フォルダなし";
+  const n = (s.online || []).length;
+  return (s.state_label || "") + (n ? ` ・ ${n}人` : "");
+}

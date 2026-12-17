@@ -159,13 +159,17 @@ function banRow(b, reload) {
 
 export function renderRemote(main) {
   const pend = el("div"), accs = el("div"), bans = el("div");
+  const pendRows = new Map(); // 許可待ちの id → 行。作り直すと選びかけの役割・サーバーが消えるので、使い回す
   let seq = 0;
   const load = async () => {
     const my = ++seq;
     let d;
     try { d = await api("GET", "/web/overview"); } catch (e) { if (my === seq) accs.replaceChildren(el("div", { class: "err" }, e.message)); return; }
     if (my !== seq || !main.isConnected) return;
-    pend.replaceChildren(...(d.pending.length ? [el("h3", {}, `許可待ち(${d.pending.length})`), ...d.pending.map((p) => pendingRow(p, load))] : []));
+    const ids = new Set(d.pending.map((p) => p.id));
+    for (const id of [...pendRows.keys()]) if (!ids.has(id)) pendRows.delete(id);
+    for (const p of d.pending) if (!pendRows.has(p.id)) pendRows.set(p.id, pendingRow(p, load));
+    pend.replaceChildren(...(d.pending.length ? [el("h3", {}, `許可待ち(${d.pending.length})`), ...d.pending.map((p) => pendRows.get(p.id))] : []));
     const list = [...d.accounts].sort((x, y) => Number(y.owner) - Number(x.owner));
     accs.replaceChildren(...(list.length ? list.map((a) => accountCard(a, load)) : [el("div", { class: "muted" }, "まだアカウントがありません。")]));
     bans.replaceChildren(...(d.bans.length ? d.bans.map((b) => banRow(b, load)) : [el("div", { class: "muted small" }, "ありません。")]));
