@@ -41,3 +41,20 @@ test("time left", () => {
   assert.equal(L.fmtLeft(252), "4:12");
   assert.equal(L.fmtLeft(-5), "0:00");
 });
+test("whereFromHost", () => {
+  assert.equal(L.whereFromHost("192.168.1.20:8080"), "家の中(LAN)");
+  assert.equal(L.whereFromHost("100.101.7.3:8080"), "Tailscale");
+  assert.equal(L.whereFromHost("pc.tail1234.ts.net"), "Tailscale");
+  assert.equal(L.whereFromHost("mcsm.example.com"), "インターネット");
+});
+test("whereFromHost edges", () => {
+  assert.equal(L.whereFromHost("localhost:8080"), "家の中(LAN)");
+  assert.equal(L.whereFromHost("127.0.0.1"), "家の中(LAN)");
+  assert.equal(L.whereFromHost("10.0.0.5"), "家の中(LAN)");
+  assert.equal(L.whereFromHost("172.16.0.1"), "家の中(LAN)");
+  assert.equal(L.whereFromHost("172.32.0.1"), "インターネット");
+  assert.equal(L.whereFromHost("100.63.0.1"), "インターネット");
+  assert.equal(L.whereFromHost("100.128.0.1"), "インターネット");
+  assert.equal(L.whereFromHost("PC.TS.NET:443"), "Tailscale");
+  assert.equal(L.whereFromHost("[::1]:8080"), "家の中(LAN)");
+});

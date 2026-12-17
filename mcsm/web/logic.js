@@ -56,3 +56,16 @@ export function fmtLeft(sec) {
   const s = Math.max(0, Math.floor(sec));
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
+
+// つないでいるアドレス(host[:port])から、つなぎ方を言葉にする
+export function whereFromHost(host) {
+  const h = String(host || "").toLowerCase().replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+  if (h.endsWith(".ts.net")) return "Tailscale";
+  if (h === "localhost" || h === "::1") return "家の中(LAN)";
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (!m) return "インターネット";
+  const [a, b] = [+m[1], +m[2]];
+  if (a === 100 && b >= 64 && b <= 127) return "Tailscale";
+  if (a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "家の中(LAN)";
+  return "インターネット";
+}
