@@ -50,7 +50,8 @@ export async function saveEdit(method, path, orig, edited, { wrap = false, label
   } catch (e) {
     if (e.status !== 409) return saveFailed(e, labels);
     const keys = (e.data.detail || {}).keys;
-    const pick = keys && keys.length ? await showConflict(e, changes, labels) // 項目がない 409 = ファイルが MCSM の外で書き換えられた
+    if (!(keys && keys.length) && e.data.error !== "conflict") { toast(e.message); return null; } // 競合以外の 409 は、そのまま知らせる
+    const pick = keys && keys.length ? await showConflict(e, changes, labels) // 項目がない競合 = ファイルが MCSM の外で書き換えられた
       : await modal("設定ファイルが変更されています", para("設定ファイルが外で変更されています。読み込み直してください。"), [{ text: "読み込み直す", value: () => "theirs" }]);
     if (pick !== "overwrite") return pick;
     try { return await send(true); } catch (e2) { return saveFailed(e2, labels); }
@@ -64,7 +65,7 @@ const card = (title, ...kids) => el("div", { class: "card set" }, title ? el("h3
 const check = (on, label, onchange) => el("input", { type: "checkbox", role: "switch", checked: !!on, "aria-label": label, onchange });
 
 // メモリの欄: [数字][MB/GB]。中では MB
-function memInput(mb, min, label, onChange) {
+export function memInput(mb, min, label, onChange) {
   const [v, u] = memSplit(mb);
   const num = el("input", { type: "number", min: 0, step: "any", value: v, "aria-label": label, oninput: onChange });
   const unit = el("select", { "aria-label": label + "の単位" }, ["MB", "GB"].map((x) => el("option", { value: x }, x)));
@@ -76,7 +77,7 @@ function memInput(mb, min, label, onChange) {
     num.value = last === "GB" ? m / 1024 : m;
     onChange();
   });
-  return { node: el("div", { class: "mem" }, num, unit), get: () => Math.max(min, memMb(+num.value || 0, unit.value)), inputs: [num, unit] };
+  return { node: el("div", { class: "mem" }, num, unit), get: () => Math.max(min, memMb(+num.value || 0, unit.value)), valid: () => num.value.trim() !== "" && +num.value > 0, inputs: [num, unit] };
 }
 
 // 1 項目の入力。{ inp, get, set }。値はみな文字(server.properties と同じ)
@@ -303,7 +304,7 @@ function launchSection(name, d, body, reload) {
     dl.textContent = "ダウンロード…";
     dl.disabled = false;
   });
-  const args = el("input", { value: la.jvm_args.join(" "), placeholder: "空のままでOK", "aria-label": "JVM引数", autocapitalize: "off", oninput: changed });
+  const args = el("input", { value: la.jvm_args.join(" "), placeholder: "空のままでOK", "aria-label": "JVM引数", autocapitalize: "off", onchange: changed }); // 打っている途中では保存しない(欄を離れたとき)
   const presets = el("details", { class: "menu" }, el("summary", { title: "このサーバーに合う引数から選ぶ" }, "プリセット ▾"), el("div"));
   presets.addEventListener("toggle", () => { // 開いたときに、今の引数とメモリに合わせて作る
     if (!presets.open) return;
@@ -327,6 +328,7 @@ function launchSection(name, d, body, reload) {
   presets.classList.toggle("hidden", dis);
 
   async function save() {
+    if ((rt === "java" && !xms.valid()) || (rt !== "native" && !xmx.valid())) return; // 見えている欄が空・0 なら保存しない(入力の途中)
     if (xms.get() > xmx.get()) { note.textContent = "最小メモリは最大メモリ以下にしてください(この状態では保存しません)。"; note.classList.add("c-warn"); return; }
     note.textContent = IDLE_NOTE;
     note.classList.remove("c-warn");
@@ -486,31 +488,43 @@ export function settingsTab(body, name) {
   const ports = portsSection(name, adm);
   let game = null, launch = null, secs = [], nodes = {};
 
-  const show = (k) => {
+  const show = (k, loadPorts = true) => {
     if (launch && memo.sec === "launch" && k !== "launch") launch.flush(); // 自動保存の待ち時間中なら、今すぐ保存
     memo.sec = k;
     [...seg.children].forEach((b, i) => b.setAttribute("aria-pressed", String(secs[i][0] === k)));
     for (const [key, n] of Object.entries(nodes)) n.classList.toggle("hidden", key !== k);
-    if (k === "ports") ports.load(); // 開くたびに今の内容で作り直す
+    if (k === "ports" && loadPorts) ports.load(); // 開くたびに今の内容で作り直す
   };
-  const build = (d) => {
+  // keep: 作り直さない節(入力の途中のもの)。それ以外は新しい内容に替える
+  const build = (d, keep = new Set()) => {
     secs = SECS.filter(([k]) => !(k === "game" && (d.kind || {}).proxy) && !(k === "launch" && !d.launch)); // 管理者でなければ起動の設定は来ない
-    game = gameSection(name, d, adm, load);
-    launch = d.launch ? launchSection(name, d, body, load) : null;
-    nodes = { game: game.node, info: infoSection(name, d, adm).node, ports: ports.node, ...(launch ? { launch: launch.node } : {}) };
+    if (!keep.has("game")) game = gameSection(name, d, adm, load);
+    if (!keep.has("launch")) launch = d.launch ? launchSection(name, d, body, load) : null;
+    const fresh = { game: game.node, info: keep.has("info") ? nodes.info : infoSection(name, d, adm).node, ports: ports.node, ...(launch ? { launch: launch.node } : {}) };
     banner.classList.toggle("hidden", !d.running);
     seg.replaceChildren(...secs.map(([k, t]) => el("button", { type: "button", onclick: () => show(k) }, t)));
-    box.replaceChildren(...Object.values(nodes));
-    show(secs.some(([k]) => k === memo.sec) ? memo.sec : secs[0][0]);
+    for (const [k, n] of Object.entries(fresh)) {
+      if (nodes[k] === n) continue;
+      if (nodes[k] && nodes[k].isConnected) nodes[k].replaceWith(n); else box.append(n);
+    }
+    for (const [k, n] of Object.entries(nodes)) if (!(k in fresh)) n.remove();
+    nodes = fresh;
+    show(secs.some(([k]) => k === memo.sec) ? memo.sec : secs[0][0], !keep.has("ports"));
     applyOnline();
   };
-  // 読み直す。書きかけの変更があるときは、force でない限り画面の入力はそのまま残す(消えてしまうため)
+  // 読み直す。force でないときは、入力の途中(欄にカーソルがある・ゲーム設定に書きかけがある)の節は作り直さない
+  // (消えてしまうため)。動いているかどうかの表示と、ほかの節だけ新しくする
   async function load(force) {
     if (launch) launch.flush();
     let d;
     try { d = await api("GET", `/servers/${enc(name)}/settings`); } catch (e) { toast(e.message); return; }
-    if (!body.isConnected || (!force && game && game.dirty())) return;
-    build(d);
+    if (!body.isConnected) return;
+    const keep = new Set();
+    if (!force) {
+      for (const [k, n] of Object.entries(nodes)) if (n.contains(document.activeElement)) keep.add(k);
+      if (game && game.dirty()) keep.add("game");
+    }
+    build(d, keep);
   }
   load(true);
   return {
