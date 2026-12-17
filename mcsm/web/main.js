@@ -47,7 +47,7 @@ function render() {
   shown = key;
   page = null;
   const pages = { server: (m) => renderServer(m, r), create: renderCreate, account: renderAccount, remote: renderRemote };
-  renderShell(r, (main) => { page = (pages[r.page] || renderList)(main) || null; });
+  renderShell(r, (main) => { page = (pages[r.page] || ((m) => renderList(m, reloadAll)))(main) || null; });
   return true;
 }
 
