@@ -671,7 +671,7 @@ class ServerService:
             raise ServiceError("in_use", f"削除できませんでした({e})") from e
         return {"trashed": not permanent}
 
-    def import_world(self, name: str, source: str, new_name: str, activate: bool) -> dict:
+    def import_world(self, name: str, source: str, new_name: str, activate: bool, actor: str = "") -> dict:
         m = self._get(name)
         src = Path(source)
         if not src.exists():
@@ -691,6 +691,8 @@ class ServerService:
             )
             if activate:
                 self.set_active_world(m.name, new_name)
+                if actor:
+                    self.note(name, f"{actor} がワールドを「{new_name}」に切り替えました")
             self._report(job, "取り込みました", 100)
 
         return self._start_job(job, work())
@@ -797,17 +799,19 @@ class ServerService:
                 pass  # ごみ箱が使えないときは消さない(勝手に完全削除はしない)
         return removed
 
-    def create_backup(self, name: str, note: str) -> dict:
+    def create_backup(self, name: str, note: str, actor: str = "") -> dict:
         m = self._get(name)
         job = self._new_job(name, "バックアップしています")
 
         async def work():
             meta = await self._backup(m, job, "manual", note, 0, 99)
             self._report(job, f"バックアップしました({meta['size'] / 1024**2:.0f} MB)", 100)
+            if actor:
+                self.note(name, f"{actor} がバックアップを作りました")
 
         return self._start_job(job, work())
 
-    def restore_backup(self, name: str, backup_id: str) -> dict:
+    def restore_backup(self, name: str, backup_id: str, actor: str = "") -> dict:
         m = self._get(name)
         self._stopped(m, "復元")
         try:
@@ -824,6 +828,8 @@ class ServerService:
             self._report(job, "復元しています", 52)
             await _asyncio.to_thread(backups.restore, m.dir, z, self._progress_cb(job, "復元中", 52, 99), job.cancel)
             self._report(job, "復元しました", 100)
+            if actor:
+                self.note(name, f"{actor} がバックアップから戻しました")
 
         return self._start_job(job, work())
 

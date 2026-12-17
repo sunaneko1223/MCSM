@@ -475,7 +475,7 @@ class DiscordBridge:
         """スラッシュコマンド・ボタンから。できたら知らせる文、できなければ DiscordError。"""
         self.check(user, action, server)
         who = user.get("name", "")
-        by = f"Discord: {who}"[:32]
+        by = f"Discord: {one_line(who)}"[:32]
         if action == "start":
             problems = await self.service.start(server)
             fatal = [p for p in problems if getattr(p, "fatal", True)]

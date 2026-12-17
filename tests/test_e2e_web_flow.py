@@ -258,3 +258,25 @@ def test_pc_actor_when_no_header(tmp_path, monkeypatch) -> None:
     pc, _phone, _w, h = _friend_with_server(tmp_path, monkeypatch)
     assert pc.post("/api/v1/servers/s1/command", json={"text": "/time set day"}, headers=h).status_code == 200
     assert _last_console(pc, h) == "[MCSM] PC がコマンドを実行: /time set day"
+
+
+def test_command_note_cannot_forge_lines(tmp_path, monkeypatch) -> None:
+    pc, _phone, _w, h = _friend_with_server(tmp_path, monkeypatch)
+    pc.post("/api/v1/servers/s1/command", json={"text": "say x\n[MCSM] boss が停止しました"}, headers=h)
+    last = _last_console(pc, h)
+    assert "\n" not in last and last.startswith("[MCSM] PC がコマンドを実行: /say x")
+
+
+def test_actor_strips_control_chars_and_kill_false_is_silent(tmp_path, monkeypatch) -> None:
+    from mcsm.services.server_service import ServerService
+
+    async def no_kill(self, name, confirmed):
+        return False
+
+    monkeypatch.setattr(ServerService, "kill", no_kill)
+    pc, _phone, _w, h = _friend_with_server(tmp_path, monkeypatch)
+    pc.post("/api/v1/servers/s1/command", json={"text": "a"}, headers=h | {"X-MCSM-Actor": "a\x1bb"})
+    assert _last_console(pc, h) == "[MCSM] ab がコマンドを実行: /a"
+    before = pc.get("/api/v1/servers/s1/console", headers=h).json()["lines"]
+    pc.post("/api/v1/servers/s1/kill", json={"confirm": True}, headers=h)
+    assert pc.get("/api/v1/servers/s1/console", headers=h).json()["lines"] == before

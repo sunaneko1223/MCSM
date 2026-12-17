@@ -606,7 +606,7 @@ def create_app(
     @app.post("/api/v1/servers/{name}/command", dependencies=[r])
     async def command(name: str, body: CommandBody, request: Request):
         await service.send_command(name, body.text)
-        service.note(name, f"{actor(request)} がコマンドを実行: /{body.text.strip().lstrip('/')}")
+        service.note(name, f"{actor(request)} がコマンドを実行: /{' '.join(body.text.split()).lstrip('/')[:200]}")
         return {"ok": True}
 
     # ---- 設定・プレイヤー・削除(ステップ③) ----
@@ -686,8 +686,9 @@ def create_app(
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/worlds/new", dependencies=[r])
-    async def worlds_new(name: str, body: WorldNewBody):
+    async def worlds_new(name: str, body: WorldNewBody, request: Request):
         service.new_world(name, body.world, body.seed)
+        service.note(name, f"{actor(request)} がワールドを「{body.world.strip()}」に切り替えました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/worlds/delete", dependencies=[r])
@@ -695,8 +696,8 @@ def create_app(
         return await service.delete_world(name, body.world, body.permanent)
 
     @app.post("/api/v1/servers/{name}/worlds/import", dependencies=[r])
-    async def worlds_import(name: str, body: WorldImportBody):
-        return {"job": service.import_world(name, body.source, body.name.strip(), body.activate)}
+    async def worlds_import(name: str, body: WorldImportBody, request: Request):
+        return {"job": service.import_world(name, body.source, body.name.strip(), body.activate, actor(request))}
 
     @app.post("/api/v1/servers/{name}/worlds/export", dependencies=[r])
     async def worlds_export(name: str, body: WorldExportBody):
@@ -715,17 +716,13 @@ def create_app(
 
     @app.post("/api/v1/servers/{name}/backups", dependencies=[r])
     async def backups_create(name: str, body: BackupBody, request: Request):
-        job = service.create_backup(name, body.note)
-        service.note(name, f"{actor(request)} がバックアップを作りました")
-        return {"job": job}
+        return {"job": service.create_backup(name, body.note, actor(request))}
 
     @app.post("/api/v1/servers/{name}/backups/restore", dependencies=[r])
     async def backups_restore(name: str, body: RestoreBody, request: Request):
         if body.confirm_name != name:
             raise ServiceError("confirm_required", "確認のため、サーバー名を正しく入力してください")
-        job = service.restore_backup(name, body.backup_id)
-        service.note(name, f"{actor(request)} がバックアップから戻しました")
-        return {"job": job}
+        return {"job": service.restore_backup(name, body.backup_id, actor(request))}
 
     @app.post("/api/v1/servers/{name}/backups/{backup_id}/delete", dependencies=[r])
     async def backups_delete(name: str, backup_id: str, body: BackupDeleteBody):
