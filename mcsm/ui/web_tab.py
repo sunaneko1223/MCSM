@@ -52,7 +52,11 @@ def is_internet_ip(ip: str) -> bool:
 
 def where_text(ip: str) -> str:
     """場所の表示。アドレスのあとに 家の中 / 家の外 を付ける。"""
-    return f"{ip}({'家の外' if is_internet_ip(ip) else '家の中'})" if ip else ""
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return ip  # IP でなければ(空・ホスト名など)ラベルを付けない
+    return f"{ip}({'家の外' if is_internet_ip(ip) else '家の中'})"
 
 
 def qr_label(text: str, px: int = 150) -> QLabel:

@@ -95,6 +95,7 @@ def test_where_text() -> None:
 
     assert where_text("192.168.1.5") == "192.168.1.5(家の中)"
     assert where_text("8.8.4.4") == "8.8.4.4(家の外)" and where_text("") == ""
+    assert where_text("pc.local") == "pc.local"
 
 
 def test_cancelled_invite_makes_no_request(qapp, monkeypatch) -> None:
