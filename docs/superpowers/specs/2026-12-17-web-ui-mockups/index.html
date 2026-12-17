@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCSM Web ラフ</title>
+<style>
+:root{--bg:#0f1115;--panel:#15181e;--card:#1b1f27;--inset:#13161c;--line:#262b35;--border:#3a4150;--text:#e6e8ec;--muted:#aab3c2;--accent:#34d399;--warn:#fbbf24;--danger:#f87171;--mcsm:#60a5fa}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#3a4150 transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Noto Sans JP","Yu Gothic UI",sans-serif}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 16px;cursor:pointer}
+button.pri{background:var(--accent);color:#06281c;border-color:var(--accent);font-weight:700}
+button.dan{color:var(--danger);border-color:#5a2b2b}
+button:disabled{opacity:.4;cursor:not-allowed}
+input{font:inherit;color:var(--text);background:var(--inset);border:1px solid var(--border);border-radius:8px;padding:9px 12px;width:100%}
+.muted{color:var(--muted)}.small{font-size:12px}
+.app{display:grid;grid-template-columns:200px 1fr;height:100vh}
+.side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:18px;margin:2px 0 18px}
+.logo i{width:28px;height:28px;border-radius:6px;background:linear-gradient(135deg,#3b82f6,#34d399)}
+.nav{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;color:var(--muted);margin-bottom:4px;border-left:3px solid transparent}
+.nav.on{background:#232833;color:var(--text);font-weight:700;border-left-color:var(--accent)}
+.nav .ic{width:18px;text-align:center}
+.me{margin-top:auto;padding:10px;border-top:1px solid var(--line);font-size:13px}
+.pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:99px;background:#233;color:var(--accent);border:1px solid #2c5a48}
+.right{display:flex;flex-direction:column;min-width:0}
+.banner{background:#3a2a10;color:var(--warn);padding:6px 16px;font-size:13px;display:none}
+.banner.on{display:block}
+.stabs{display:flex;gap:2px;background:var(--panel);padding:6px 8px 0;border-bottom:1px solid var(--line);overflow-x:auto}
+.stab{display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:8px 8px 0 0;color:var(--muted);white-space:nowrap}
+.stab.on{background:var(--bg);color:var(--text)}
+.dot{width:8px;height:8px;border-radius:50%;background:#666}.dot.run{background:var(--accent)}.dot.start{background:var(--warn)}
+.stab .x{opacity:.5;margin-left:4px}
+.ssel{display:none}
+.main{flex:1;overflow:auto;padding:22px 28px}
+.head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.head h2{margin:0;font-size:22px}
+.grow{flex:1}
+.itabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto}
+.itab{padding:8px 14px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+.itab.on{color:var(--text);border-bottom-color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.kpis{display:grid;gap:14px;grid-template-columns:repeat(4,1fr);margin-bottom:14px}
+.kpi b{display:block;font-size:22px}
+.bar{height:6px;border-radius:3px;background:var(--inset);margin-top:6px}.bar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.console{background:#0a0c10;border:1px solid var(--line);border-radius:10px;height:52vh;overflow:auto;padding:12px;font:12.5px/1.55 Consolas,monospace}
+.console .m{color:var(--mcsm)}.console .w{color:var(--warn)}
+.cmd{display:flex;gap:8px;margin-top:10px}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.av{width:32px;height:32px;border-radius:6px;background:#2b3240;display:grid;place-items:center;font-weight:700}
+.jobs{position:fixed;right:16px;bottom:16px;width:300px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:12px;box-shadow:0 8px 30px #0008}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#232833;border:1px solid var(--border);padding:8px 18px;border-radius:99px;display:none;z-index:9}
+.modal{position:fixed;inset:0;background:#000a;display:none;place-items:center;padding:16px;z-index:8}
+.modal.on{display:grid}
+.modal .card{max-width:440px;width:100%}
+.center{min-height:100vh;display:grid;place-items:center;padding:16px}
+.box{width:100%;max-width:380px}
+label.f{display:block;color:var(--muted);font-size:12px;margin:12px 0 4px}
+.code{font:700 34px Consolas,monospace;letter-spacing:6px;text-align:center;margin:16px 0}
+.hint{position:fixed;left:216px;bottom:12px;font-size:11px;color:#778;max-width:280px;z-index:7}
+.menu-btn{display:none;background:none;border:0;font-size:22px;padding:4px 10px}
+@media (max-width:1000px){
+ .app{grid-template-columns:60px 1fr}.side{padding:10px 6px}
+ .nav .lb,.logo span,.me{display:none}.nav{justify-content:center;padding:10px 0}
+ .kpis{grid-template-columns:repeat(2,1fr)}
+ .hint{display:none}
+}
+@media (max-width:640px){
+ .app{grid-template-columns:1fr}
+ .side{position:fixed;inset:0 30% 0 0;z-index:5;transform:translateX(-100%);transition:.2s;padding:12px}
+ .side.open{transform:none}.nav .lb,.logo span{display:inline}.me{display:block}.nav{justify-content:flex-start;padding:9px 12px}
+ .menu-btn{display:block}
+ .stabs{display:none}
+ .ssel{display:flex;align-items:center;gap:6px;background:var(--panel);padding:6px 8px;border-bottom:1px solid var(--line)}
+ .ssel select{flex:1;font:inherit;color:var(--text);background:var(--inset);border:1px solid var(--border);border-radius:8px;padding:7px}
+ .main{padding:14px}
+ .jobs{left:8px;right:8px;width:auto;bottom:8px}
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="toast" id="toast"></div>
+<div class="hint">ラフ(仮のデータ)。右下の枠で「接続切れ」「競合」を試せます。<br>
+<a href="#/login" style="color:var(--mcsm)">ログイン</a> ・ <a href="#/wait" style="color:var(--mcsm)">許可待ち</a> ・ <a href="#/s/survival/dash" style="color:var(--mcsm)">本体</a></div>
+<script>
+const SERVERS = {
+  survival: { state: "run", label: "稼働中", type: "Paper 1.21.4", players: ["Steve", "Alex", "sunaneko"], cpu: 23, mem: 2.8, memMax: 6, uptime: "3時間12分", port: 25565 },
+  creative: { state: "stop", label: "停止", type: "Vanilla 1.21.4", players: [], cpu: 0, mem: 0, memMax: 4, uptime: "-", port: 25566 },
+  bedrock: { state: "start", label: "起動中", type: "統合版 1.21.50", players: [], cpu: 61, mem: 0.6, memMax: 2, uptime: "-", port: 19132 },
+};
+const ME = { name: "player1", role: "オペレーター" };
+let open = ["survival", "creative"];
+try { open = JSON.parse(localStorage.getItem("rough.tabs")) || open; } catch (_) {}
+let offline = false;
+const $ = (s) => document.querySelector(s);
+const toast = (t) => { const e = $("#toast"); e.textContent = t; e.style.display = "block"; clearTimeout(e._t); e._t = setTimeout(() => (e.style.display = "none"), 2200); };
+
+function shell(content, r) {
+  const [p, name] = r;
+  const nav = (href, ic, lb, on) => `<a class="nav${on ? " on" : ""}" href="${href}"><span class="ic">${ic}</span><span class="lb">${lb}</span></a>`;
+  const tabs = open.map((n) => `<a class="stab${n === name ? " on" : ""}" href="#/s/${n}/dash"><span class="dot ${SERVERS[n].state}"></span>${n}<span class="x" onclick="event.preventDefault();closeTab('${n}')">×</span></a>`).join("");
+  const opts = Object.keys(SERVERS).map((n) => `<option ${n === name ? "selected" : ""}>${n}</option>`).join("");
+  return `<div class="app">
+   <div class="side" id="side">
+    <div class="logo"><i></i><span>MCSM</span></div>
+    ${nav("#/s/" + (name || open[0] || "survival") + "/dash", "▦", "ダッシュボード", p === "s")}
+    ${nav("#/list", "☰", "サーバー一覧", p === "list")}
+    ${nav("#/account", "☺", "アカウント", p === "account")}
+    <div class="me"><b>${ME.name}</b> <span class="pill">${ME.role}</span><div class="muted small">この端末: Chrome (Windows)</div><a class="muted small" href="#/login">ログアウト</a></div>
+   </div>
+   <div class="right">
+    <div class="banner${offline ? " on" : ""}">⚠ PC の MCSM とつながっていません。つなぎ直しています…(ボタンは押せません)</div>
+    <div class="stabs">${tabs}<a class="stab" href="#/list">＋</a></div>
+    <div class="ssel"><button class="menu-btn" onclick="$('#side').classList.toggle('open')">≡</button><select onchange="location.hash='#/s/'+this.value+'/dash'">${opts}</select></div>
+    <div class="main">${content}</div>
+   </div></div>
+   <div class="jobs" id="jobs"><div style="display:flex"><b class="grow">作業</b><a class="muted small" onclick="$('#jobs').style.display='none'">閉じる</a></div>
+    <div class="small" style="margin-top:6px">survival のワールドを書き出し中… 64%</div><div class="bar"><i style="width:64%"></i></div>
+    <div class="muted small" style="margin-top:6px">このタブを閉じても PC では続きます</div>
+    <div style="display:flex;gap:6px;margin-top:10px"><button class="small" onclick="toggleOffline()">接続切れを試す</button><button class="small" onclick="$('#conflict').classList.add('on')">競合を試す</button></div></div>
+   <div class="modal" id="conflict"><div class="card"><h3 style="margin-top:0">ほかの人が先に変えました</h3>
+    <p class="muted">admin1 が 2分前に「最大人数」を 20 → 30 に変えています。あなたは 25 にしようとしています。</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="$('#conflict').classList.remove('on')">相手の内容を見る</button><button class="pri" onclick="$('#conflict').classList.remove('on');toast('上書きしました')">上書きする</button></div></div></div>`;
+}
+
+function stateBtns(s) {
+  const dis = offline ? "disabled" : "";
+  if (s.state === "run") return `<button ${dis} onclick="toast('再起動します')">再起動</button><button class="dan" ${dis} onclick="toast('停止します')">停止</button>`;
+  if (s.state === "start") return `<button disabled>起動中…</button>`;
+  return `<button class="pri" ${dis} onclick="toast('起動します')">起動</button>`;
+}
+
+function detail(name, tab) {
+  const s = SERVERS[name];
+  if (!open.includes(name)) { open.push(name); save(); }
+  const T = [["dash", "ダッシュボード"], ["console", "コンソール"], ["players", "プレイヤー"], ["worlds", "ワールド"], ["plugins", "プラグイン"], ["backups", "バックアップ"], ["schedule", "スケジュール"], ["settings", "設定"]];
+  const itabs = T.map(([k, l]) => `<a class="itab${k === tab ? " on" : ""}" href="#/s/${name}/${k}">${l}</a>`).join("");
+  let body;
+  if (tab === "console") {
+    body = `<div class="console"><div class="m">[MCSM] player1 が起動しました</div><div>[12:01:03 INFO]: Starting minecraft server version 1.21.4</div><div>[12:01:09 INFO]: Done (5.8s)! For help, type "help"</div><div>[12:04:22 INFO]: Steve joined the game</div><div class="w">[12:10:41 WARN]: Can't keep up! Is the server overloaded?</div><div class="m">[MCSM] admin1 がコマンドを実行: /time set day</div><div>[12:15:02 INFO]: &lt;Alex&gt; おはよう</div></div>
+     <div class="cmd"><input placeholder="コマンド(↑で前のコマンド)" ${offline ? "disabled" : ""}><button class="pri" ${offline ? "disabled" : ""}>送る</button></div>`;
+  } else if (tab === "players") {
+    body = `<div class="card">${s.players.length ? s.players.map((p) => `<div class="row"><div class="av">${p[0]}</div><div class="grow">${p}<div class="muted small">参加中</div></div><button class="small">キック</button></div>`).join("") : '<div class="muted">いま参加している人はいません</div>'}</div>`;
+  } else if (tab === "dash") {
+    body = `<div class="kpis">
+      <div class="card kpi"><span class="muted small">状態</span><b style="color:${s.state === "run" ? "var(--accent)" : "var(--muted)"}">${s.label}</b><span class="muted small">${s.uptime}</span></div>
+      <div class="card kpi"><span class="muted small">プレイヤー</span><b>${s.players.length} / 20</b></div>
+      <div class="card kpi"><span class="muted small">CPU</span><b>${s.cpu}%</b><div class="bar"><i style="width:${s.cpu}%"></i></div></div>
+      <div class="card kpi"><span class="muted small">メモリ</span><b>${s.mem} / ${s.memMax} GB</b><div class="bar"><i style="width:${(s.mem / s.memMax) * 100}%"></i></div></div></div>
+     <div class="grid"><div class="card"><b>つなぎ方</b><div class="muted small" style="margin-top:6px">アドレス: 192.168.1.20:${s.port}</div><button class="small" style="margin-top:8px" onclick="toast('コピーしました')">コピー</button></div>
+      <div class="card"><b>最近のできごと</b><div class="muted small" style="margin-top:6px">12:01 player1 が起動<br>12:04 Steve が参加<br>11:30 自動バックアップ</div></div></div>`;
+  } else {
+    body = `<div class="card muted">「${T.find((x) => x[0] === tab)[1]}」は Windows 版と同じ中身を入れる(ラフでは省略)。</div>`;
+  }
+  return `<div class="head"><span class="dot ${s.state}" style="width:12px;height:12px"></span><h2>${name}</h2><span class="muted">${s.type}</span><span class="grow"></span>${stateBtns(s)}</div><div class="itabs">${itabs}</div>${body}`;
+}
+
+function list() {
+  const cards = Object.entries(SERVERS).map(([n, s]) => `<a class="card" href="#/s/${n}/dash"><div style="display:flex;align-items:center;gap:8px"><span class="dot ${s.state}"></span><b class="grow">${n}</b><span class="muted small">${s.label}</span></div><div class="muted small" style="margin-top:6px">${s.type} ・ ${s.players.length}人</div></a>`).join("");
+  return `<div class="head"><h2>サーバー一覧</h2><span class="muted small">3台 ・ 稼働中 1台</span><span class="grow"></span><input style="max-width:220px" placeholder="名前で検索"></div><div class="grid">${cards}</div>
+   <p class="muted small">「+ サーバーを作成」は管理者だけに出る(この人はオペレーターなので出ない)</p>`;
+}
+
+function account() {
+  return `<div class="head"><h2>アカウント</h2></div><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))">
+   <div class="card"><b>自分</b><div style="margin-top:8px">${ME.name} <span class="pill">${ME.role}</span></div><button class="small" style="margin-top:10px">パスワードを変える</button></div>
+   <div class="card"><b>ログインしている端末</b>
+    <div class="row"><span>🌐</span><div class="grow">Chrome (Windows)<div class="muted small">この端末</div></div></div>
+    <div class="row"><span>📱</span><div class="grow">MCSM アプリ (Pixel 8)<div class="muted small">2日前</div></div><button class="small">ログアウト</button></div></div>
+   <div class="card"><b>Discord</b><div class="muted small" style="margin:6px 0">つないでいません。Discord で /mcsm link のコードを入れる</div><div style="display:flex;gap:8px"><input placeholder="7K2-Q9M"><button class="pri">つなぐ</button></div></div></div>`;
+}
+
+function login() {
+  return `<div class="center"><div class="box card"><div class="logo"><i></i><span>MCSM</span></div><p class="muted">PC の MCSM にログイン</p>
+   <label class="f">名前</label><input autocomplete="username"><label class="f">パスワード</label><input type="password">
+   <button class="pri" style="width:100%;margin-top:16px;padding:11px" onclick="location.hash='#/wait'">ログイン</button>
+   <p class="muted small" style="margin-top:14px">アカウントは、PC の MCSM で作った招待リンク(QR)から作れます。初めての端末は PC で許可が必要です。</p></div></div>`;
+}
+
+function wait() {
+  return `<div class="center"><div class="box card" style="text-align:center"><div class="logo" style="justify-content:center"><i></i><span>MCSM</span></div>
+   <h3>PC で許可してください</h3><p class="muted">PC の MCSM に出ている番号と同じか確かめてから、許可してもらってください。</p><div class="code">482 913</div>
+   <p class="muted small">5分以内に許可されないとやり直しです</p><button onclick="location.hash='#/s/survival/dash'">(ラフ: 許可されたことにする)</button></div></div>`;
+}
+
+function save() { try { localStorage.setItem("rough.tabs", JSON.stringify(open)); } catch (_) {} }
+function closeTab(n) { open = open.filter((x) => x !== n); save(); render(); }
+function toggleOffline() { offline = !offline; render(); }
+
+function render() {
+  const r = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const root = $("#root");
+  if (r[0] === "login") return (root.innerHTML = login());
+  if (r[0] === "wait") return (root.innerHTML = wait());
+  if (r[0] === "list") return (root.innerHTML = shell(list(), r));
+  if (r[0] === "account") return (root.innerHTML = shell(account(), r));
+  if (r[0] === "s" && SERVERS[r[1]]) return (root.innerHTML = shell(detail(r[1], r[2] || "dash"), r));
+  location.hash = "#/s/survival/dash";
+}
+addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>
