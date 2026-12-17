@@ -249,3 +249,29 @@ button.sm { padding: 3px 10px; font-size: 12px; }
   .mk { grid-template-columns: 1fr; }
   .srow { flex-wrap: wrap; }
 }
+
+/* ---------- 設定タブ ---------- */
+.c-ok { color: var(--accent); font-weight: 700; }
+.c-warn { color: var(--warn); }
+.c-bad { color: var(--danger); font-weight: 700; }
+input.c-warn { border-color: var(--warn); color: var(--text); }
+.invisible { visibility: hidden; }
+.card.set { padding: 16px 20px; margin-bottom: 12px; }
+.prow { display: grid; grid-template-columns: 340px 1fr 32px; gap: 12px; align-items: start; padding: 8px 8px; border-left: 3px solid transparent; border-radius: 4px; }
+.prow.kid { padding-left: 36px; }
+.prow.off .pk { opacity: .5; }
+.prow.changed { border-left-color: var(--accent); background: rgba(52, 211, 153, .06); }
+.prow > input:not([type=checkbox]), .prow > select { max-width: 320px; }
+.prow > input[type=checkbox] { justify-self: start; margin-top: 6px; }
+.prow .reset { padding: 2px 6px; border: 0; background: none; }
+.chg { color: var(--accent); font-size: 11px; font-weight: 700; }
+.mem { display: flex; gap: 4px; width: 240px; }
+.mem select { width: 80px; }
+.icon64 { width: 64px; height: 64px; border-radius: 8px; background: var(--inset); border: 1px solid var(--line); display: grid; place-items: center; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; }
+.kv.res { grid-template-columns: auto 1fr auto auto; }
+.srow .grow input, .srow .grow select { max-width: none; }
+@media (max-width: 1000px) {
+  .prow { grid-template-columns: 1fr 32px; }
+  .prow > .pk { grid-column: 1 / -1; }
+}

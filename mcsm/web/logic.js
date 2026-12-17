@@ -176,3 +176,57 @@ export function fmtWhen(ts, now = new Date()) {
 export function worldFileName(file) {
   return String(file).replace(/\.(zip|mcworld)$/i, "").replace(/[\\/:*?"<>|]/g, "_");
 }
+
+// 「たった今」「2 分前」「2 時間前」「2 日前」
+export function ago(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  if (s < 60) return "たった今";
+  if (s < 3600) return `${Math.floor(s / 60)} 分前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 時間前`;
+  return `${Math.floor(s / 86400)} 日前`;
+}
+
+// 設定の「その他」で、この項目をまとめる親(Windows 版の _parent_of と同じ)。keys は Set
+const CHILDREN = {
+  "enable-rcon": ["broadcast-rcon-to-ops", "broadcast-console-to-ops"],
+  "resource-pack": ["require-resource-pack", "resource-pack-prompt", "resource-pack-sha1", "resource-pack-id"],
+};
+export function parentOf(key, keys) {
+  if (key.includes(".")) {
+    const head = key.split(".")[0];
+    for (const c of [`enable-${head}`, head]) if (keys.has(c) && c !== key) return c;
+  }
+  for (const [p, kids] of Object.entries(CHILDREN)) if (kids.includes(key) && keys.has(p)) return p;
+  for (const c of keys) if (c !== key && key.startsWith(c + "-")) return c;
+  return null;
+}
+
+// メモリの欄(Windows 版の MemInput): 512MB 単位なら GB で見せる
+export const memSplit = (mb) => (mb >= 1024 && mb % 512 === 0 ? [mb / 1024, "GB"] : [mb, "MB"]);
+export const memMb = (v, unit) => Math.round(unit === "GB" ? v * 1024 : v);
+
+// JVM 引数のプリセット(Windows 版の jvm_presets_for と同じ)。[表示名, 引数, 説明, おすすめか]
+const AIKAR = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions "
+  + "-XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 "
+  + "-XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 "
+  + "-XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 "
+  + "-XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 "
+  + "-Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true";
+const AIKAR_BIG = AIKAR.replace("G1NewSizePercent=30", "G1NewSizePercent=40").replace("G1MaxNewSizePercent=40", "G1MaxNewSizePercent=50")
+  .replace("G1HeapRegionSize=8M", "G1HeapRegionSize=16M").replace("G1ReservePercent=20", "G1ReservePercent=15")
+  .replace("InitiatingHeapOccupancyPercent=15", "InitiatingHeapOccupancyPercent=20");
+// Windows 版の「IPv4を優先」(-Djava.net.preferIPv4Stack)は、Web版では通さない引数(web_jvm_args_ok)なので出さない
+export const JVM_ADDONS = [["文字化け対策(UTF-8)", "-Dfile.encoding=UTF-8", "コンソールやログの日本語が化けるときに"]];
+const verOf = (v) => String(v || "0").split(".").map((p) => +p.replace(/\D/g, "") || 0);
+const verGe = (a, b) => { for (let i = 0; i < 3; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; return true; };
+export function jvmPresets(info, xmxMb) {
+  const t = String(info.type || "").toLowerCase(), ver = verOf(info.version);
+  const java = +info.java_major || (verGe(ver, [1, 20, 5]) ? 21 : verGe(ver, [1, 18, 0]) ? 17 : 8);
+  const pm = !["", "vanilla"].includes(t);
+  const out = [["なし", "", "Javaの初期設定のまま。分からなければこれ", !pm]];
+  if (xmxMb >= 12 * 1024) out.push(["Aikar's flags(12GB以上向け)", AIKAR_BIG, "メモリを12GB以上にしているとき向け", pm], ["Aikar's flags", AIKAR, "Paperなどでよく使われる定番", false]);
+  else out.push(["Aikar's flags", AIKAR, "Paperなどでよく使われる定番。動きのカクつきを減らす", pm]);
+  out.push(["G1GC(軽め)", "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200", "Aikar's より控えめな設定", false]);
+  if (java >= 21) out.push(["ZGC", java < 23 ? "-XX:+UseZGC -XX:+ZGenerational" : "-XX:+UseZGC", `Java ${java}向け。メモリが多い(16GB以上)ときに止まりにくい`, false]);
+  return out;
+}

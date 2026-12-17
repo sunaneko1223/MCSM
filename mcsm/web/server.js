@@ -1,13 +1,14 @@
 /* サーバーの画面: 見出し(状態の点・名前・状態・ボタン)、統合版のアップデートのお知らせ、中のタブ。
-   タブの中身は tab_*.js の tab(body, name)。BODY にないタブは、まだ作っていない札を出す(設定は Task 10 で足す)。 */
+   タブの中身は tab_*.js の tab(body, name)。BODY にないタブは、まだ作っていない札を出す。 */
 import { api, el, modal, state } from "./core.js";
 import { can, innerTabs, routeHash } from "./logic.js";
 import { DOT, applyOnline } from "./shell.js";
 import { backupsTab, schedulesTab } from "./tab_backup.js";
 import { pluginsTab, worldsTab } from "./tab_files.js";
+import { settingsTab } from "./tab_settings.js";
 import { consoleTab, dashTab, playersTab, run } from "./tab_live.js";
 
-const BODY = { dash: dashTab, console: consoleTab, players: playersTab, worlds: worldsTab, plugins: pluginsTab, backups: backupsTab, schedules: schedulesTab };
+const BODY = { dash: dashTab, console: consoleTab, players: playersTab, worlds: worldsTab, plugins: pluginsTab, backups: backupsTab, schedules: schedulesTab, settings: settingsTab };
 const enc = encodeURIComponent;
 const updSkip = new Set(); // 「あとで」を押した (サーバー, 版)
 

@@ -133,3 +133,34 @@ test("worldFileName strips extension and bad characters", () => {
   assert.equal(L.worldFileName("My World.zip"), "My World");
   assert.equal(L.worldFileName("a:b.mcworld"), "a_b");
 });
+test("ago", () => {
+  assert.equal(L.ago(30), "たった今");
+  assert.equal(L.ago(120), "2 分前");
+  assert.equal(L.ago(7200), "2 時間前");
+  assert.equal(L.ago(172800), "2 日前");
+});
+test("parentOf groups related extra keys under their parent", () => {
+  const keys = new Set(["enable-rcon", "rcon.port", "broadcast-rcon-to-ops", "resource-pack", "resource-pack-prompt", "motd"]);
+  assert.equal(L.parentOf("rcon.port", keys), "enable-rcon");
+  assert.equal(L.parentOf("broadcast-rcon-to-ops", keys), "enable-rcon");
+  assert.equal(L.parentOf("resource-pack-prompt", keys), "resource-pack");
+  assert.equal(L.parentOf("motd", keys), null);
+  assert.equal(L.parentOf("enable-rcon", keys), null);
+});
+test("memory shows GB only for whole half-GB steps", () => {
+  assert.deepEqual(L.memSplit(2048), [2, "GB"]);
+  assert.deepEqual(L.memSplit(1536), [1.5, "GB"]);
+  assert.deepEqual(L.memSplit(1000), [1000, "MB"]);
+  assert.deepEqual(L.memSplit(512), [512, "MB"]);
+  assert.equal(L.memMb(1.5, "GB"), 1536);
+  assert.equal(L.memMb(700, "MB"), 700);
+});
+test("jvmPresets fit the server type, version and memory", () => {
+  const v = L.jvmPresets({ type: "vanilla", version: "1.20.1" }, 2048);
+  assert.deepEqual(v.map((p) => [p[0], p[3]]), [["なし", true], ["Aikar's flags", false], ["G1GC(軽め)", false]]);
+  const big = L.jvmPresets({ type: "paper", version: "1.21.4" }, 12288);
+  assert.equal(big[1][0], "Aikar's flags(12GB以上向け)");
+  assert.ok(big[1][1].includes("G1HeapRegionSize=16M") && big[1][3]);
+  assert.equal(big.at(-1)[1], "-XX:+UseZGC -XX:+ZGenerational");
+  assert.equal(L.jvmPresets({ type: "paper", java_major: 23 }, 2048).at(-1)[1], "-XX:+UseZGC");
+});

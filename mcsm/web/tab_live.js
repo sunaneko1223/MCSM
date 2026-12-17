@@ -21,7 +21,7 @@ export async function run(promise, okMsg) {
 }
 
 // http(LAN)では navigator.clipboard が使えないので、選んでコピーする方法も使う
-async function copyText(text, msg) {
+export async function copyText(text, msg) {
   try {
     await navigator.clipboard.writeText(text);
   } catch (_) {
@@ -53,7 +53,7 @@ let lanCache = null;
 let redrawMon = null; // 窓の大きさが変わったら、今のダッシュボードのグラフを描き直す
 addEventListener("resize", () => redrawMon && redrawMon());
 
-async function lanAddress() {
+export async function lanAddress() {
   if (lanCache === null) lanCache = auth("GET", "/status").then((st) => lanIp(st.addresses), () => ""); // 同時に呼ばれても 1 回だけ取る
   return lanCache;
 }

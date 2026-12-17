@@ -2,10 +2,11 @@
    「保存先を開く」は PC の中の場所を開く操作なので作らない。
    どのタブも tab(body, name) で中身を作り、{ onEvent?(d), refresh?() } を返す。 */
 import { api, el, modal, state, toast } from "./core.js";
-import { can, changedOnly, fmtDuration, fmtSize, fmtTime, fmtWhen } from "./logic.js";
+import { can, fmtDuration, fmtSize, fmtTime, fmtWhen } from "./logic.js";
 import { applyOnline } from "./shell.js";
 import { progressBox, sendToTrash } from "./tab_files.js";
 import { ask } from "./tab_live.js";
+import { saveEdit } from "./tab_settings.js";
 
 const enc = encodeURIComponent;
 const alive = (body) => body.isConnected; // 画面を移ったら止める
@@ -13,18 +14,10 @@ const DAYS = "月火水木金土日";
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const para = (t) => el("p", {}, t);
 
-// 設定や予定の保存はここを通す(変えた項目と元の値を送る)。成功したら PC の返事、だめなら null
-// Task 10: 409(ほかの人が先に変えた)は、いまはトーストで知らせるだけ。ここを競合の画面に差し替える
-export async function saveEdit(method, path, orig, edited) {
-  const { changes, base } = changedOnly(orig, edited);
-  if (!Object.keys(changes).length) return orig;
-  try {
-    return await api(method, path, { ...changes, base });
-  } catch (e) {
-    toast(e.message);
-    return null;
-  }
-}
+// 競合の画面に出す項目の名前
+const BACKUP_LABELS = { enabled: "自動バックアップ", mode: "間隔", hours: "間隔(時間)", time: "時間", days: "曜日", skip_stopped: "止まっているときはやらない",
+  keep: "自動バックアップを残す数", max_days: "古すぎるものを消す日数" };
+const TASK_LABELS = { enabled: "有効", kind: "やること", time: "時間", days: "曜日", command: "内容", notify_min: "チャット通知", only_empty: "プレイヤーがいないときに実行" };
 
 // 設定の 1 行: 左に名前と説明、右に操作
 const setRow = (title, desc, control) => el("div", { class: "srow" },
@@ -69,12 +62,14 @@ async function backupSettings(name) {
       const [mode, h] = freq.value.split(":");
       const picked = days.get();
       return { enabled: enabled.checked, mode, hours: mode === "interval" ? +h : b.hours, time: time.value || "03:00",
-        days: picked.length ? picked : ALL_DAYS, skip_stopped: skip.checked, keep: +keep.value || 10, max_days: +maxDays.value || 0, _noDays: !picked.length };
+        days: mode === "daily" ? picked : b.days, skip_stopped: skip.checked, keep: +keep.value || 10, max_days: +maxDays.value || 0, _noDays: !picked.length };
     } }]);
     if (!r) return false;
     const { _noDays, ...edited } = r;
     if (edited.mode === "daily" && _noDays) { toast("曜日を1つ以上選んでください"); init = { ...edited, days: [] }; continue; }
-    if (await saveEdit("POST", `/servers/${enc(name)}/backup-settings`, b, edited)) { toast("バックアップの設定を保存しました"); return true; }
+    const saved = await saveEdit("POST", `/servers/${enc(name)}/backup-settings`, b, edited, { labels: BACKUP_LABELS });
+    if (saved === "theirs") return backupSettings(name); // 読み直して開き直す(自分の入力は捨てる)
+    if (saved) { toast("バックアップの設定を保存しました"); return true; }
     return false;
   }
 }
@@ -201,13 +196,13 @@ export function schedulesTab(body, name) {
       const bad = !r.days.length ? "曜日を1つ以上選んでください" : r.kind === "command" && !r.command ? "コマンドの内容を入れてください" : "";
       if (bad) { toast(bad); init = r; continue; }
       try {
-        if (task) { if (await saveEdit("PUT", path(task.id), task, r) === null) return; } else await api("POST", path(), r);
+        if (task) { if (await saveEdit("PUT", path(task.id), task, r, { labels: TASK_LABELS }) === null) return; } else await api("POST", path(), r);
       } catch (e) { toast(e.message); return; }
       if (alive(body)) load();
       return;
     }
   };
-  const toggle = async (t, on) => { await saveEdit("PUT", path(t.id), t, { ...t, enabled: on }); if (alive(body)) load(); };
+  const toggle = async (t, on) => { await saveEdit("PUT", path(t.id), t, { ...t, enabled: on }, { labels: TASK_LABELS }); if (alive(body)) load(); };
   const runNow = async (t) => {
     const ok = await modal("今すぐ実行", para(`「${t.kind_label}」を今すぐ実行しますか?(チャット通知は待たずに実行します)`), [{ text: "実行する", value: () => true }]);
     if (!ok) return;
