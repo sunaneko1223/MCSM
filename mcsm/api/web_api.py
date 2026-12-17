@@ -342,7 +342,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             "/api/v1" + path,
             params=list(request.query_params.multi_items()),
             content=content,
-            headers=H | {"Content-Type": "application/json"},
+            headers=H | {"Content-Type": "application/json", "X-MCSM-Actor": (account or {}).get("name", "PC")},
         )
         data = r.content
         if account is not None and r.status_code == 200 and method == "GET":

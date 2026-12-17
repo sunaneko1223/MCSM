@@ -60,6 +60,12 @@ class FixJavaBody(BaseModel):
     start: bool = False
 
 
+def actor(request: Request) -> str:
+    """操作した人の名前。local API はトークン必須なので、このヘッダーを付けられるのは Web の入口(MCSM 自身)だけ。"""
+    who = "".join(c for c in request.headers.get("x-mcsm-actor", "") if c.isprintable())
+    return who[:32] or "PC"
+
+
 class AddServer(BaseModel):
     name: str
     dir: str
@@ -573,27 +579,34 @@ def create_app(
         return await asyncio.to_thread(service.system_usage)
 
     @app.post("/api/v1/servers/{name}/start", dependencies=[r])
-    async def start(name: str):
+    async def start(name: str, request: Request):
         warns = await service.start(name)
+        service.note(name, f"{actor(request)} が起動しました")
         return {"warnings": [asdict(w) for w in warns]}
 
     @app.post("/api/v1/servers/{name}/stop", dependencies=[r])
-    async def stop(name: str):
+    async def stop(name: str, request: Request):
         await service.stop(name)
+        service.note(name, f"{actor(request)} が停止しました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/restart", dependencies=[r])
-    async def restart(name: str):
+    async def restart(name: str, request: Request):
         await service.restart(name)
+        service.note(name, f"{actor(request)} が再起動しました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/kill", dependencies=[r])
-    async def kill(name: str, body: KillBody):
-        return {"ok": await service.kill(name, body.confirm)}
+    async def kill(name: str, body: KillBody, request: Request):
+        ok = await service.kill(name, body.confirm)
+        if ok:
+            service.note(name, f"{actor(request)} が強制終了しました")
+        return {"ok": ok}
 
     @app.post("/api/v1/servers/{name}/command", dependencies=[r])
-    async def command(name: str, body: CommandBody):
+    async def command(name: str, body: CommandBody, request: Request):
         await service.send_command(name, body.text)
+        service.note(name, f"{actor(request)} がコマンドを実行: /{body.text.strip().lstrip('/')}")
         return {"ok": True}
 
     # ---- 設定・プレイヤー・削除(ステップ③) ----
@@ -667,8 +680,9 @@ def create_app(
         return await service.list_worlds(name)
 
     @app.post("/api/v1/servers/{name}/worlds/active", dependencies=[r])
-    async def worlds_active(name: str, body: WorldActiveBody):
+    async def worlds_active(name: str, body: WorldActiveBody, request: Request):
         service.set_active_world(name, body.world)
+        service.note(name, f"{actor(request)} がワールドを「{body.world}」に切り替えました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/worlds/new", dependencies=[r])
@@ -700,14 +714,18 @@ def create_app(
         return service.list_backups(name)
 
     @app.post("/api/v1/servers/{name}/backups", dependencies=[r])
-    async def backups_create(name: str, body: BackupBody):
-        return {"job": service.create_backup(name, body.note)}
+    async def backups_create(name: str, body: BackupBody, request: Request):
+        job = service.create_backup(name, body.note)
+        service.note(name, f"{actor(request)} がバックアップを作りました")
+        return {"job": job}
 
     @app.post("/api/v1/servers/{name}/backups/restore", dependencies=[r])
-    async def backups_restore(name: str, body: RestoreBody):
+    async def backups_restore(name: str, body: RestoreBody, request: Request):
         if body.confirm_name != name:
             raise ServiceError("confirm_required", "確認のため、サーバー名を正しく入力してください")
-        return {"job": service.restore_backup(name, body.backup_id)}
+        job = service.restore_backup(name, body.backup_id)
+        service.note(name, f"{actor(request)} がバックアップから戻しました")
+        return {"job": job}
 
     @app.post("/api/v1/servers/{name}/backups/{backup_id}/delete", dependencies=[r])
     async def backups_delete(name: str, backup_id: str, body: BackupDeleteBody):

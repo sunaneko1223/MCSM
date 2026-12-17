@@ -11,8 +11,17 @@ class FakeAuth:
 
 
 class FakeService:
+    def __init__(self) -> None:
+        self.notes: list[tuple[str, str]] = []
+
     def list_servers(self):
         return []
+
+    async def send_command(self, name, text):
+        pass
+
+    def note(self, name, text):
+        self.notes.append((name, text))
 
 
 class Clock:
@@ -110,3 +119,19 @@ def test_guild_members_without_bot_says_how(bridge) -> None:
 
     bridge.transport = T()
     assert asyncio.run(bridge.guild_members()) == {"members": [{"id": "7", "name": "taro", "guild": "g"}]}
+
+
+def test_discord_command_is_noted(bridge, monkeypatch) -> None:
+    import asyncio
+
+    monkeypatch.setattr(bridge, "check", lambda *a: None)
+    asyncio.run(bridge.run_action({"id": "1", "name": "alice"}, "cmd", "s1", "/say hi"))
+    assert bridge.service.notes == [("s1", "Discord: alice がコマンドを実行: /say hi")]
+
+
+def test_settings_note() -> None:
+    from mcsm.services.server_service import settings_note
+
+    assert settings_note("a", ["x", "y", "z", "w", "v"]) == "a が設定を保存しました(x、y、z ほか 2 件)"
+    assert settings_note("a", ["x"]) == "a が設定を保存しました(x)"
+    assert settings_note("a", ["x", "y", "z"]) == "a が設定を保存しました(x、y、z)"

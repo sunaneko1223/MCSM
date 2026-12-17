@@ -114,6 +114,12 @@ def _norm(p: Path) -> str:
     return os.path.normcase(os.path.abspath(str(p)))
 
 
+def settings_note(actor: str, keys: list[str]) -> str:
+    """設定を保存したときのコンソールの一行。項目は 3 つまで並べ、残りは件数にする。"""
+    shown = "、".join(keys[:3]) + (f" ほか {len(keys) - 3} 件" if len(keys) > 3 else "")
+    return f"{actor} が設定を保存しました({shown})"
+
+
 class ServerService:
     def __init__(
         self,
@@ -2050,6 +2056,12 @@ class ServerService:
 
     def online_of(self, name: str) -> list[str]:
         return list(self._get(name).online)
+
+    def note(self, name: str, text: str) -> None:
+        """「誰が何をしたか」をそのサーバーのコンソールに残す。サーバーがなければ何もしない。"""
+        m = self._managers.get(name)
+        if m:
+            m._say(text)
 
     def say(self, name: str, text: str) -> None:
         """コンソールにMCSMのメッセージを出す(サーバーには送らない)。"""

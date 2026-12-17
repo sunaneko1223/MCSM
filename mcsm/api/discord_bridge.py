@@ -475,17 +475,21 @@ class DiscordBridge:
         """スラッシュコマンド・ボタンから。できたら知らせる文、できなければ DiscordError。"""
         self.check(user, action, server)
         who = user.get("name", "")
+        by = f"Discord: {who}"[:32]
         if action == "start":
             problems = await self.service.start(server)
             fatal = [p for p in problems if getattr(p, "fatal", True)]
             if fatal:
                 raise DiscordError("start_refused", fatal[0].message)
+            self.service.note(server, f"{by} が起動しました")
             return f"{who} が {server} を起動しました"
         if action == "stop":
             await self.service.stop(server)
+            self.service.note(server, f"{by} が停止しました")
             return f"{who} が {server} を停止しました"
         if action == "restart":
             await self.service.restart(server)
+            self.service.note(server, f"{by} が再起動しました")
             return f"{who} が {server} を再起動しました"
         if action == "players":
             d = self._describe(server)
@@ -495,6 +499,7 @@ class DiscordBridge:
         if not text:
             raise DiscordError("empty", "コマンドを入れてください")
         await self.service.send_command(server, text.lstrip("/"))
+        self.service.note(server, f"{by} がコマンドを実行: /{text.lstrip('/')}")
         return f"{who} が {server} に送りました: `{text.replace('`', '')}`"
 
     def status_rows(self, user: dict) -> list[dict]:

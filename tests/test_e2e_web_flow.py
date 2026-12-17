@@ -218,3 +218,43 @@ def test_web_owner_cannot_reset_own_password_via_admin_route(tmp_path, monkeypat
     owner = _owner_session(auth, pc, web, h)
     r = owner.put(f"/web/api/v1/web/accounts/{auth.owner_id()}/password", json={"password": "new-pass-123"}, headers={"x-mcsm": "1"})
     assert r.status_code == 403 and r.json()["error"] == "pc_only"
+
+
+def _friend_with_server(tmp_path, monkeypatch):
+    """operator の友達(Web)・PC・コマンドが通るふりのサーバー s1 を用意する。"""
+    from mcsm.services.server_service import ServerService
+
+    async def fake_send(self, name, text):  # 動いているサーバーは無いので、送れたことにする
+        pass
+
+    monkeypatch.setattr(ServerService, "send_command", fake_send)
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    (tmp_path / "s1").mkdir()
+    assert pc.post("/api/v1/servers", json={"name": "s1", "dir": str(tmp_path / "s1")}, headers=h).status_code == 200
+    pc.post("/api/v1/web/owner", json={"name": "boss", "password": "correct-horse"}, headers=h)
+    inv = pc.post("/api/v1/web/invites", json={}, headers=h).json()["token"]
+    phone = TestClient(web, client=("8.8.4.4", 1234))
+    phone.post("/web/api/auth/signup", json={"invite": inv, "name": "friend", "password": "correct-horse"}, headers=w)
+    pc.post(f"/api/v1/web/pending/{auth.data['pending'][0]['id']}", json={"approve": True}, headers=h)
+    acc = next(x for x in pc.get("/api/v1/web/overview", headers=h).json()["accounts"] if x["name"] == "friend")["id"]
+    pc.put(f"/api/v1/web/accounts/{acc}", json={"role": "operator", "servers": "*"}, headers=h)
+    return pc, phone, w, h
+
+
+def _last_console(pc, h) -> str:
+    return pc.get("/api/v1/servers/s1/console", headers=h).json()["lines"][-1]
+
+
+def test_console_shows_who_ran_command(tmp_path, monkeypatch) -> None:
+    pc, phone, w, h = _friend_with_server(tmp_path, monkeypatch)
+    r = phone.post("/web/api/v1/servers/s1/command", json={"text": "/time set day"}, headers=w | {"X-MCSM-Actor": "evil"})
+    assert r.status_code == 200
+    assert _last_console(pc, h) == "[MCSM] friend がコマンドを実行: /time set day"
+
+
+def test_pc_actor_when_no_header(tmp_path, monkeypatch) -> None:
+    pc, _phone, _w, h = _friend_with_server(tmp_path, monkeypatch)
+    assert pc.post("/api/v1/servers/s1/command", json={"text": "/time set day"}, headers=h).status_code == 200
+    assert _last_console(pc, h) == "[MCSM] PC がコマンドを実行: /time set day"
