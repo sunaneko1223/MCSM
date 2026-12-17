@@ -54,7 +54,7 @@ let redrawMon = null; // 窓の大きさが変わったら、今のダッシュ�
 addEventListener("resize", () => redrawMon && redrawMon());
 
 async function lanAddress() {
-  if (lanCache === null) lanCache = await auth("GET", "/status").then((st) => lanIp(st.addresses), () => "");
+  if (lanCache === null) lanCache = auth("GET", "/status").then((st) => lanIp(st.addresses), () => ""); // 同時に呼ばれても 1 回だけ取る
   return lanCache;
 }
 
@@ -130,13 +130,15 @@ export function dashTab(body, name) {
   const tick = (fn, every) => {
     const loop = async () => {
       if (!alive(body)) return;
-      if (!document.hidden && state.online) await fn();
-      setTimeout(loop, every);
+      try {
+        if (!document.hidden && state.online) await fn();
+      } finally {
+        setTimeout(loop, every); // 失敗しても止めない
+      }
     };
     loop();
   };
-  drawStats();
-  tick(fetchStats, STATS_EVERY);
+  tick(fetchStats, STATS_EVERY); // すぐ 1 回取って描く
   tick(fetchMon, MON_EVERY);
   redrawMon = () => alive(body) && drawMon();
   return { onEvent: (d) => { if (d.type === "server" || d.type === "state") drawStats(); }, refresh: () => { fetchStats(); fetchMon(); } };
@@ -256,7 +258,7 @@ export function consoleTab(body, name) {
   const add = (t, lv) => {
     const l = { t, lv: levelOf(t, lv) };
     lines.push(l);
-    if (lines.length > MAX_LINES) lines = lines.slice(-MAX_LINES);
+    if (lines.length > MAX_LINES + 500) lines = lines.slice(-MAX_LINES); // 毎行ではなく、まとめて捨てる
     if (!shows(l)) return;
     view.append(lineEl(l));
     while (view.childNodes.length > MAX_LINES) view.firstChild.remove();

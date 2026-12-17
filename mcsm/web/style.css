@@ -120,6 +120,7 @@ body.offline .needs-online { pointer-events: none; }
 .main .card { padding: 16px; border-radius: 12px; margin-bottom: 12px; }
 .main .card > button { width: auto; margin-top: 0; }
 button.sm { padding: 3px 10px; font-size: 12px; }
+.head .kill { margin-left: 12px; }
 .dot.big { width: 12px; height: 12px; }
 .grow { flex: 1; }
 .mono { font-family: "JetBrains Mono", Consolas, monospace; }

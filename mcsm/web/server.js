@@ -20,9 +20,9 @@ function stateButtons(s) {
   if (a.includes("stop")) out.push(b("再起動", "", () => post("restart", "再起動します")), b("停止", "dan", () => post("stop", "停止します")));
   if (s.state === "STARTING") out.push(el("button", { disabled: true }, "起動中…"));
   if (s.state === "STOPPING") out.push(el("button", { disabled: true }, "停止中…"));
-  // 止まらないとき(起動中・管理外)の強制終了は管理者だけ
-  if (a.includes("kill") && !a.includes("stop") && can(state.me, "admin")) {
-    out.push(b("強制終了", "dan", async () => {
+  // 強制終了は管理者だけ。止まらないときの最後の手段なので、主なボタンとは分けて小さく出す
+  if (a.includes("kill") && can(state.me, "admin")) {
+    out.push(b("強制終了…", "sm dan kill", async () => {
       const ok = await modal("強制終了", el("p", {}, `「${s.name}」を強制終了します。保存されていない変更は失われます。`),
         [{ text: "強制終了する", cls: "dan", value: () => true }]);
       if (ok) run(api("POST", `/servers/${enc(s.name)}/kill`, { confirm: true }), "強制終了しました");
