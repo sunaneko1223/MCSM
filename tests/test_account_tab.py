@@ -124,3 +124,13 @@ def test_save_qr_failure_warns(qapp, monkeypatch) -> None:
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
     AccountTab(Ctl())._save_qr("http://x")
     assert warned
+
+
+def test_where_text_classes() -> None:
+    from mcsm.ui.web_tab import where_text
+
+    for ip, tag in (("10.0.0.2", "家の中"), ("169.254.1.1", "家の中"), ("fd00::1", "家の中"), ("::ffff:192.168.1.5", "家の中"),
+                    ("100.64.0.5", "Tailscale"), ("127.0.0.1", "この PC"), ("::1", "この PC"),
+                    ("2001:4860:4860::8888", "家の外")):  # fmt: skip
+        assert where_text(ip) == f"{ip}({tag})", ip
+    assert where_text("0.0.0.0") == "0.0.0.0" and where_text("bad") == "bad"
