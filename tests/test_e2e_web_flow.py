@@ -181,6 +181,8 @@ def test_manifest_has_pc_name(tmp_path, monkeypatch) -> None:
     from mcsm.services.server_service import ServerService
 
     assert r.json()["short_name"] == ServerService.pc_name()
+    # ログインの前の画面にも PC の名前を出す
+    assert TestClient(web).get("/web/api/auth/status").json()["pc"] == ServerService.pc_name()
     assert TestClient(web).get("/static/icon-192.png").status_code == 200
 
 

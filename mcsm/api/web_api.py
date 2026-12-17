@@ -312,8 +312,8 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     async def status(request: Request):
         st = auth.status(request.cookies.get(COOKIE))
         st["pc_id"] = auth.pc_id()  # アプリがログインの前に覚えて、端末の印(BAN 用)に使う
+        st["pc"] = pc_name()  # ログインの前の画面にも、どの PC かを出す
         if st["state"] == "ok":
-            st["pc"] = service.pc_name() if hasattr(service, "pc_name") else ""
             st["api"] = 1  # スマホのアプリが、PC の MCSM の新しさを見るため
             # PC につなげるアドレス(インターネット用を先に)。アプリが覚えて、つながる方を使う
             addrs: list[str] = []

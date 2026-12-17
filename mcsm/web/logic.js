@@ -45,3 +45,14 @@ export function tabsAfterOpen(tabs, name) {
 export function tabsAfterClose(tabs, name) {
   return tabs.filter((t) => t !== name);
 }
+
+// WebSocket をつなぎ直すまでの待ち(ミリ秒)。tries は 0 から
+export function retryDelay(tries) {
+  return tries < 4 ? 1000 * 2 ** tries : 10000;
+}
+
+// のこり秒 → "4:12"
+export function fmtLeft(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}

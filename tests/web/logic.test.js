@@ -34,3 +34,10 @@ test("fixed pages and unknown hashes", () => {
   assert.deepEqual(L.parseRoute("#/s/%E0%A4%A"), { page: "server" });
   assert.equal(L.afterLogin("//evil.example/#/"), "#/");
 });
+test("reconnect waits 1 2 4 8 then 10 seconds", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map(L.retryDelay), [1000, 2000, 4000, 8000, 10000, 10000]);
+});
+test("time left", () => {
+  assert.equal(L.fmtLeft(252), "4:12");
+  assert.equal(L.fmtLeft(-5), "0:00");
+});
