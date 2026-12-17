@@ -9,6 +9,7 @@ import json
 import os
 import shutil as _shutil
 import threading as _threading
+import time as _time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from ..core import (
     yamlkv,
 )
 from ..core.command import MAX_PATH_WARN, PRIORITIES, LaunchConfig
+from ..core.conflict import clashes
 from ..core.console import decode_line, strip_ansi
 from ..core.creator import (
     CreateRequest,
@@ -138,6 +140,7 @@ class ServerService:
         self.servers_root = Path(servers_root) if servers_root else default_servers_root()
         self._jar_lookup = jar_lookup or sources.jar_for
         self._jobs: dict = {}
+        self._last: dict[str, dict[str, dict]] = {}  # サーバー → まとまり → 最後の変更(設計 5.4。履歴は持たない)
         self._staging_record = registry_path.with_name("creating.json")
         self.backups_root = Path(self._backups_root_arg or backups.default_backups_root())
         self._load()
@@ -250,6 +253,25 @@ class ServerService:
         pf = PropertiesFile.load(m.dir / "server.properties", raw_utf8=m.kind.edition == "be")
         return pf.values(), pf.fingerprint
 
+    # ---- 保存の競合(設計 5.4) ----
+    def last_change(self, name: str, section: str) -> dict | None:
+        return self._last.get(name, {}).get(section)
+
+    def _check_clash(self, name: str, section: str, current: dict, changes: dict, base: dict | None, force: bool) -> None:
+        """base(読んだときの値)が来ていて、ほかの人が同じ項目を先に変えていたら断る。base がなければ今どおり上書き。"""
+        if base is None or force:
+            return
+        keys = clashes(current, base, changes)
+        if keys:
+            raise ServiceError("conflict", "ほかの人が先に変えました", detail={"keys": keys, "last": self.last_change(name, section)})
+
+    def _record(self, name: str, section: str, actor: str, before: dict, after: dict, keys) -> None:
+        """実際に変わった項目だけ、最後の変更として持ち、コンソールに残す。何も変わっていなければ何もしない。"""
+        diff = {k: [before.get(k), after.get(k)] for k in keys if str(before.get(k)) != str(after.get(k))}
+        if diff:
+            self._last.setdefault(name, {})[section] = {"by": actor, "at": _time.time(), "changes": diff}
+            self.note(name, settings_note(actor, list(diff)))
+
     def get_settings(self, name: str) -> dict:
         m = self._get(name)
         schema = self._schema(m)
@@ -274,7 +296,15 @@ class ServerService:
             "dir": str(m.dir),
         }
 
-    def save_properties(self, name: str, changes: dict[str, str], fingerprint: str | None) -> dict:
+    def save_properties(
+        self,
+        name: str,
+        changes: dict[str, str],
+        fingerprint: str | None,
+        base: dict | None = None,
+        force: bool = False,
+        actor: str = "PC",
+    ) -> dict:
         m = self._get(name)
         schema = self._schema(m)
         if schema is None:
@@ -302,8 +332,10 @@ class ServerService:
             _v, fp = self._read_config(m)
             if fp is None:
                 raise ServiceError("no_config", "pnx.yml がまだありません。一度サーバーを起動すると作られます。")
-            if fp != fingerprint:
+            before = _v
+            if base is None and fp != fingerprint:
                 raise ServiceError("conflict", conflict)
+            self._check_clash(name, "properties", before, changes, base, force)
             try:
                 yamlkv.set_many(path, {k: yamlkv.dump_scalar(str(v), known[k].kind) for k, v in changes.items()})
             except OSError as e:
@@ -311,8 +343,11 @@ class ServerService:
             new_fp = self._read_config(m)[1]
         else:
             pf = PropertiesFile.load(m.dir / "server.properties", raw_utf8=m.kind.edition == "be")
-            if pf.fingerprint != fingerprint:
+            before = pf.values()
+            # base が来たら、ファイルの印ではなく項目ごとに見て、読み直した内容に changes だけを当てる
+            if base is None and pf.fingerprint != fingerprint:
                 raise ServiceError("conflict", conflict)
+            self._check_clash(name, "properties", before, changes, base, force)
             for k, v in changes.items():
                 pf.set(k, str(v))
             try:
@@ -322,6 +357,7 @@ class ServerService:
             except OSError as e:
                 raise ServiceError("io", f"保存できませんでした({e})。元のファイルは変わっていません。") from e
             new_fp = pf.fingerprint
+        self._record(name, "properties", actor, before, {k: str(v) for k, v in changes.items()}, changes)
         running = m.state in (State.STARTING, State.RUNNING, State.STOPPING)
         return {"fingerprint": new_fp, "restart_needed": running}
 
@@ -340,9 +376,13 @@ class ServerService:
             "addon_ext": k.addon_ext,
         }
 
-    def save_launch(self, name: str, launch: dict) -> None:
+    def save_launch(self, name: str, launch: dict, base: dict | None = None, force: bool = False, actor: str = "PC") -> None:
         m = self._get(name)
         self._stopped(m, "起動設定の変更")
+        before = asdict(m.launch)
+        ja = launch.get("jvm_args")
+        changes = launch | {"jvm_args": ja.split()} if isinstance(ja, str) else launch
+        self._check_clash(name, "launch", before, changes, base, force)
         try:
             xmx = int(launch.get("xmx_mb", m.launch.xmx_mb))
             xms = int(launch.get("xms_mb", m.launch.xms_mb))
@@ -366,7 +406,30 @@ class ServerService:
             raise ServiceError("invalid", "自動再起動の設定が正しくありません")
         m.launch = LaunchConfig(java, m.launch.jar_name, xms, xmx, list(args), prio, auto)
         self._save()
+        self._record(name, "launch", actor, before, asdict(m.launch), changes)
         self.bus.publish(ServersChanged())
+
+    def save_backup_settings(self, name: str, d: dict, base: dict | None = None, force: bool = False, actor: str = "PC") -> dict:
+        """自動バックアップの設定。確かめられなければ ScheduleError。"""
+        self._get(name)
+        before = self.schedules.get(name)["backup"]
+        self._check_clash(name, "backup", before, d, base, force)
+        after = self.schedules.set_backup(name, d)
+        self._record(name, "backup", actor, before, after, d)
+        self.schedules_changed(name)
+        return after
+
+    def update_schedule(self, name: str, task_id: str, d: dict, base: dict | None = None, force: bool = False, actor: str = "PC") -> dict:
+        """予定を書き換える。見つからない・確かめられなければ ScheduleError。"""
+        self._get(name)
+        section = f"schedule:{task_id}"
+        before = next((t for t in self.schedules.get(name)["tasks"] if t["id"] == task_id), {})
+        if before:  # 消されていたら、競合ではなく「見つかりません」にする
+            self._check_clash(name, section, before, d, base, force)
+        after = self.schedules.update_task(name, task_id, d)
+        self._record(name, section, actor, before, after, d)
+        self.schedules_changed(name)
+        return after
 
     def set_description(self, name: str, text: str) -> None:
         m = self._get(name)
@@ -430,6 +493,8 @@ class ServerService:
                 pass  # バックアップの付け替えに失敗してもサーバーの名前変更は有効(古い名前のフォルダに残る)
         self._save()
         self.schedules.rename(name, new_name)
+        if name in self._last:
+            self._last[new_name] = self._last.pop(name)
         self.bus.publish(ServersChanged())
         return new_name
 

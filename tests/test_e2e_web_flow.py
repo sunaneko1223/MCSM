@@ -280,3 +280,80 @@ def test_actor_strips_control_chars_and_kill_false_is_silent(tmp_path, monkeypat
     before = pc.get("/api/v1/servers/s1/console", headers=h).json()["lines"]
     pc.post("/api/v1/servers/s1/kill", json={"confirm": True}, headers=h)
     assert pc.get("/api/v1/servers/s1/console", headers=h).json()["lines"] == before
+
+
+def _two_admins_with_server(tmp_path, monkeypatch):
+    """Web のオーナー(boss)と管理者の友達(friend)、設定ファイルのあるサーバー s1。"""
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    (tmp_path / "s1").mkdir()
+    (tmp_path / "s1" / "server.properties").write_text("max-players=20\nmotd=a\n", encoding="utf-8")
+    assert pc.post("/api/v1/servers", json={"name": "s1", "dir": str(tmp_path / "s1")}, headers=h).status_code == 200
+    boss = _owner_session(auth, pc, web, h)
+    friend = _friend(auth, pc, web, h, "friend", "192.168.1.5", "admin")
+    return pc, boss, friend, h
+
+
+def _props(tmp_path) -> str:
+    return (tmp_path / "s1" / "server.properties").read_text(encoding="utf-8")
+
+
+def test_properties_conflict_returns_409_with_last_change(tmp_path, monkeypatch) -> None:
+    pc, boss, friend, h = _two_admins_with_server(tmp_path, monkeypatch)
+    w = {"x-mcsm": "1"}
+    url = "/web/api/v1/servers/s1/properties"
+    base = {"max-players": "20"}
+    assert friend.post(url, json={"changes": {"max-players": "30"}, "base": base}, headers=w).status_code == 200
+    r = boss.post(url, json={"changes": {"max-players": "25"}, "base": base}, headers=w)
+    assert r.status_code == 409
+    d = r.json()["detail"]
+    assert d["keys"] == ["max-players"]
+    assert d["last"]["by"] == "friend" and d["last"]["changes"] == {"max-players": ["20", "30"]}
+    assert r.json()["error"] == "conflict"
+    r = boss.post(url, json={"changes": {"max-players": "25"}, "base": base, "force": True}, headers=w)
+    assert r.status_code == 200
+    assert "max-players=25" in _props(tmp_path)
+    assert pc.get("/api/v1/servers/s1/console", headers=h).json()["lines"][-1] == "[MCSM] boss が設定を保存しました(max-players)"
+
+
+def test_properties_different_keys_both_kept(tmp_path, monkeypatch) -> None:
+    _pc, boss, friend, _h = _two_admins_with_server(tmp_path, monkeypatch)
+    w = {"x-mcsm": "1"}
+    url = "/web/api/v1/servers/s1/properties"
+    base = {"max-players": "20", "motd": "a"}
+    assert friend.post(url, json={"changes": {"motd": "b"}, "base": base}, headers=w).status_code == 200
+    assert boss.post(url, json={"changes": {"max-players": "25"}, "base": base}, headers=w).status_code == 200
+    text = _props(tmp_path)
+    assert "motd=b" in text and "max-players=25" in text
+
+
+def test_launch_base_is_compared_not_saved_and_jvm_check_still_applies(tmp_path, monkeypatch) -> None:
+    pc, boss, friend, h = _two_admins_with_server(tmp_path, monkeypatch)
+    w = {"x-mcsm": "1"}
+    url = "/web/api/v1/servers/s1/launch"
+    evil = {"xmx_mb": 2048, "java_path": "C:/evil.exe", "jvm_args": ["-javaagent:evil.jar"]}
+    assert friend.post(url, json={"xmx_mb": 4096, "base": evil}, headers=w).status_code == 200
+    launch = pc.get("/api/v1/servers/s1/settings", headers=h).json()["launch"]
+    assert launch["xmx_mb"] == 4096 and launch["java_path"] == "java" and launch["jvm_args"] == []
+    r = friend.post(url, json={"jvm_args": ["-javaagent:evil.jar"], "base": {"jvm_args": []}}, headers=w)
+    assert r.status_code == 400
+    # base と force は PC の API まで届く
+    r = boss.post(url, json={"xmx_mb": 3072, "base": {"xmx_mb": 2048}}, headers=w)
+    assert r.status_code == 409 and r.json()["detail"]["last"]["by"] == "friend"
+    assert boss.post(url, json={"xmx_mb": 3072, "base": {"xmx_mb": 2048}, "force": True}, headers=w).status_code == 200
+
+
+def test_backup_and_schedule_conflict_through_web(tmp_path, monkeypatch) -> None:
+    pc, boss, friend, h = _two_admins_with_server(tmp_path, monkeypatch)
+    w = {"x-mcsm": "1"}
+    url = "/web/api/v1/servers/s1/backup-settings"
+    assert friend.post(url, json={"keep": 5, "base": {"keep": 10}}, headers=w).status_code == 200
+    r = boss.post(url, json={"keep": 7, "base": {"keep": 10}}, headers=w)
+    assert r.status_code == 409 and r.json()["detail"]["keys"] == ["keep"]
+    t = pc.post("/api/v1/servers/s1/schedules", json={"kind": "restart", "time": "04:00", "days": [0]}, headers=h).json()
+    url = f"/web/api/v1/servers/s1/schedules/{t['id']}"
+    assert friend.put(url, json={"time": "05:00", "base": {"time": "04:00"}}, headers=w).status_code == 200
+    r = boss.put(url, json={"time": "06:00", "base": {"time": "04:00"}}, headers=w)
+    assert r.status_code == 409 and r.json()["detail"]["last"]["changes"] == {"time": ["04:00", "05:00"]}
+    # Windows 版(base なし)は今どおり上書き
+    assert pc.put(f"/api/v1/servers/s1/schedules/{t['id']}", json={"time": "07:00"}, headers=h).json()["time"] == "07:00"

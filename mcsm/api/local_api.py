@@ -140,6 +140,8 @@ class CreateBody(BaseModel):
 class PropsBody(BaseModel):
     changes: dict[str, str]
     fingerprint: str | None = None
+    base: dict | None = None  # 読んだときの値。あれば項目ごとに競合を見る(設計 5.4)
+    force: bool = False
 
 
 class LaunchBody(BaseModel):
@@ -149,6 +151,8 @@ class LaunchBody(BaseModel):
     jvm_args: list[str] | str | None = None
     priority: str | None = None
     auto_restart: bool | None = None
+    base: dict | None = None
+    force: bool = False
 
 
 class InfoBody(BaseModel):
@@ -615,12 +619,13 @@ def create_app(
         return service.get_settings(name)
 
     @app.post("/api/v1/servers/{name}/properties", dependencies=[r])
-    async def save_props(name: str, body: PropsBody):
-        return service.save_properties(name, body.changes, body.fingerprint)
+    async def save_props(name: str, body: PropsBody, request: Request):
+        return service.save_properties(name, body.changes, body.fingerprint, body.base, body.force, actor(request))
 
     @app.post("/api/v1/servers/{name}/launch", dependencies=[r])
-    async def save_launch(name: str, body: LaunchBody):
-        service.save_launch(name, body.model_dump(exclude_none=True))
+    async def save_launch(name: str, body: LaunchBody, request: Request):
+        launch = body.model_dump(exclude_none=True, exclude={"base", "force"})
+        service.save_launch(name, launch, body.base, body.force, actor(request))
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/info", dependencies=[r])
@@ -934,6 +939,13 @@ def create_app(
         except sched.ScheduleError as e:
             raise ServiceError("invalid", str(e)) from e
 
+    def _base_force(body: dict) -> tuple[dict | None, bool]:
+        """本文から base・force を取り出す(残りが保存する値)。"""
+        base = body.pop("base", None)
+        if base is not None and not isinstance(base, dict):
+            raise ServiceError("invalid", "base が正しくありません")
+        return base, body.pop("force", False) is True
+
     @app.get("/api/v1/servers/{name}/schedules", dependencies=[r])
     async def schedules(name: str):
         return _sched_view(name)
@@ -946,11 +958,9 @@ def create_app(
         return t
 
     @app.put("/api/v1/servers/{name}/schedules/{tid}", dependencies=[r])
-    async def schedule_update(name: str, tid: str, body: dict):
-        service._get(name)
-        t = _sched_err(lambda: service.schedules.update_task(name, tid, body))
-        service.schedules_changed(name)
-        return t
+    async def schedule_update(name: str, tid: str, body: dict, request: Request):
+        base, force = _base_force(body)
+        return _sched_err(lambda: service.update_schedule(name, tid, body, base, force, actor(request)))
 
     @app.delete("/api/v1/servers/{name}/schedules/{tid}", dependencies=[r])
     async def schedule_delete(name: str, tid: str):
@@ -974,10 +984,9 @@ def create_app(
         return _sched_view(name)["backup"]
 
     @app.post("/api/v1/servers/{name}/backup-settings", dependencies=[r])
-    async def backup_settings_set(name: str, body: dict):
-        service._get(name)
-        _sched_err(lambda: service.schedules.set_backup(name, body))
-        service.schedules_changed(name)
+    async def backup_settings_set(name: str, body: dict, request: Request):
+        base, force = _base_force(body)
+        _sched_err(lambda: service.save_backup_settings(name, body, base, force, actor(request)))
         return _sched_view(name)["backup"]
 
     # ================= AI連携(ローカルMCP) =================
