@@ -235,3 +235,14 @@ test("list buttons follow role and state", () => {
   assert.deepEqual(L.listButtons(stopped, vw), { run: null, del: false });
   assert.deepEqual(L.listButtons({ state: "CRASHED", allowed_actions: ["start"], missing: true }, ad), { run: "start", del: false });
 });
+
+test("whereText matches the PC's where_text", () => {
+  assert.equal(L.whereText("192.168.1.5"), "192.168.1.5(家の中)");
+  assert.equal(L.whereText("8.8.4.4"), "8.8.4.4(家の外)");
+  assert.equal(L.whereText("100.101.7.3"), "100.101.7.3(Tailscale)");
+  assert.equal(L.whereText("127.0.0.1"), "127.0.0.1(この PC)");
+  assert.equal(L.whereText("::1"), "::1(この PC)");
+  assert.equal(L.whereText("fe80::1"), "fe80::1(家の中)");
+  assert.equal(L.whereText("0.0.0.0"), "0.0.0.0");
+  assert.equal(L.whereText(""), "");
+});

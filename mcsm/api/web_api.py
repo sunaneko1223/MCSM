@@ -435,6 +435,9 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         mp = re.fullmatch(r"/web/accounts/([^/]+)/password", path)
         if mp and request.method == "PUT" and mp.group(1) == acc["id"]:
             return err("pc_only", "自分のパスワードは「パスワードを変える」から変えてください", 403)
+        mq = re.fullmatch(r"/web/pending/([^/]+)", path)
+        if mq and d.get("approve") and auth.pending_role(mq.group(1)) == "admin":
+            return err("pc_only", "管理者の許可は PC の MCSM からだけできます", 403)
         mo = re.fullmatch(r"/web/(devices|pending)/([^/]+)", path)
         if mo and auth.touches_owner(mo.group(1), mo.group(2)):
             return err("pc_only", "オーナーの端末は PC の MCSM からだけ変えられます", 403)
@@ -486,7 +489,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             r = await inner.post(
                 f"/api/v1/servers/{server}/{'plugins' if kind == 'plugin' else 'packs'}/add",
                 json={"path": str(dest), **({"which": "mods"} if which == "mods" and kind == "plugin" else {})},
-                headers=H,
+                headers=H | {"X-MCSM-Actor": acc["name"]},
             )
             return Response(r.content, status_code=r.status_code, media_type="application/json")
         finally:
@@ -631,7 +634,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         r = await inner.post(
             f"/api/v1/servers/{server}/worlds/import",
             json={"source": str(dest), "name": name.strip(), "activate": activate in ("1", "true")},
-            headers=H,
+            headers=H | {"X-MCSM-Actor": u["account"]["name"]},
         )
         if r.status_code != 200:
             shutil.rmtree(folder, ignore_errors=True)
@@ -658,7 +661,11 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         folder = upload_dir / ("x-" + secrets.token_hex(8))
         folder.mkdir(parents=True)
         out = folder / f"{world}.zip"
-        r = await inner.post(f"/api/v1/servers/{server}/worlds/export", json={"world": world, "out_path": str(out)}, headers=H)
+        r = await inner.post(
+            f"/api/v1/servers/{server}/worlds/export",
+            json={"world": world, "out_path": str(out)},
+            headers=H | {"X-MCSM-Actor": u["account"]["name"]},
+        )
         if r.status_code != 200:
             shutil.rmtree(folder, ignore_errors=True)
             return Response(r.content, status_code=r.status_code, media_type="application/json")

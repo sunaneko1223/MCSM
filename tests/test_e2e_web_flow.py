@@ -374,3 +374,45 @@ def test_backup_and_schedule_conflict_through_web(tmp_path, monkeypatch) -> None
     assert r.status_code == 409 and r.json()["detail"]["last"]["changes"] == {"time": ["04:00", "05:00"]}
     # Windows 版(base なし)は今どおり上書き
     assert pc.put(f"/api/v1/servers/s1/schedules/{t['id']}", json={"time": "07:00"}, headers=h).json()["time"] == "07:00"
+
+
+def test_web_owner_cannot_approve_admin_pending_but_can_deny(tmp_path, monkeypatch) -> None:
+    auth, pc, web = _setup(tmp_path, monkeypatch)
+    h = {"Authorization": "Bearer t"}
+    w = {"x-mcsm": "1"}
+    owner = _owner_session(auth, pc, web, h)
+    # PC で管理者として招待した人の許可待ち: 役割なしの許可は断る。拒否は通す
+    inv = pc.post("/api/v1/web/invites", json={"role": "admin"}, headers=h).json()["token"]
+    TestClient(web, client=("192.168.1.7", 1234)).post(
+        "/web/api/auth/signup", json={"invite": inv, "name": "adm", "password": "correct-horse"}, headers=w
+    )
+    pid = auth.data["pending"][-1]["id"]
+    r = owner.post(f"/web/api/v1/web/pending/{pid}", json={"approve": True}, headers=w)
+    assert r.status_code == 403 and r.json()["error"] == "pc_only"
+    assert owner.post(f"/web/api/v1/web/pending/{pid}", json={"approve": False}, headers=w).status_code == 200
+    # 管理者のアカウントの新しい端末も、Web からは許可できない
+    _friend(auth, pc, web, h, "adm2", "192.168.1.8", "admin")
+    TestClient(web, client=("192.168.1.10", 1234)).post(
+        "/web/api/auth/login", json={"name": "adm2", "password": "correct-horse"}, headers=w
+    )
+    pid = auth.data["pending"][-1]["id"]
+    r = owner.post(f"/web/api/v1/web/pending/{pid}", json={"approve": True}, headers=w)
+    assert r.status_code == 403 and r.json()["error"] == "pc_only"
+    assert owner.post(f"/web/api/v1/web/pending/{pid}", json={"approve": False}, headers=w).status_code == 200
+
+
+def test_upload_world_sends_actor(tmp_path, monkeypatch) -> None:
+    from mcsm.services.server_service import ServerService
+
+    seen: list = []
+
+    def fake_import(self, name, source, world, activate, actor):
+        seen.append(actor)
+        return {}
+
+    monkeypatch.setattr(ServerService, "import_world", fake_import)
+    pc, phone, w, h = _friend_with_server(tmp_path, monkeypatch)
+    acc = next(x for x in pc.get("/api/v1/web/overview", headers=h).json()["accounts"] if x["name"] == "friend")["id"]
+    pc.put(f"/api/v1/web/accounts/{acc}", json={"role": "admin", "servers": "*"}, headers=h)
+    r = phone.post("/web/api/upload/s1/world?filename=w.zip&name=w", content=b"PK", headers=w)
+    assert r.status_code == 200 and seen == ["friend"]

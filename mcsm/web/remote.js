@@ -1,7 +1,7 @@
 /* API & Remote(オーナーだけ)。Windows 版の「アカウント」タブと同じ中身: 許可待ち・アカウント・招待・BAN。
    公開の設定・Discord・AI 連携・Android 版は PC だけ。管理者にする・管理者を変えるのも PC だけ(PC 側でも断る)。 */
 import { api, el, modal, state, toast } from "./core.js";
-import { WEB_ROLES, ago, checkPassword, deviceIcon, fmtCode, internetIps, serversText, webRole } from "./logic.js";
+import { WEB_ROLES, ago, checkPassword, deviceIcon, fmtCode, internetIps, serversText, webRole, whereText } from "./logic.js";
 import { copyText } from "./tab_live.js";
 
 const enc = encodeURIComponent;
@@ -59,7 +59,8 @@ async function invite(reload) {
 function pendingRow(p, reload) {
   const isAcc = p.kind === "account";
   const mine = p.account === state.me.id; // オーナーの端末は PC からだけ
-  const rp = isAcc ? rolePicker(p.role, p.servers) : null;
+  const admin = p.role === "admin"; // 管理者の許可も PC からだけ(拒否はできる)
+  const rp = isAcc && !admin ? rolePicker(p.role, p.servers) : null;
   const decide = async (approve) => {
     const body = approve && rp ? { approve, ...rp.value() } : { approve };
     try { await api("POST", "/web/pending/" + enc(p.id), body); toast(approve ? "許可しました" : "拒否しました"); } catch (e) { toast(e.message); }
@@ -68,12 +69,13 @@ function pendingRow(p, reload) {
   return el("div", { class: "card inset" },
     el("b", {}, isAcc ? "新しいアカウント" : "新しい端末からのログイン"),
     el("div", { class: "kv", style: "margin:8px 0" }, el("span", { class: "muted" }, isAcc ? "名前" : "アカウント"), el("span", {}, p.name),
-      el("span", { class: "muted" }, "端末"), el("span", {}, p.label), el("span", { class: "muted" }, "場所"), el("span", {}, p.ip),
+      el("span", { class: "muted" }, "端末"), el("span", {}, p.label), el("span", { class: "muted" }, "場所"), el("span", {}, whereText(p.ip)),
       el("span", { class: "muted" }, "確認コード"), el("b", { class: "mono", style: "font-size:20px;letter-spacing:3px" }, fmtCode(p.code))),
     el("div", { class: "muted small" }, "相手の画面にも同じ確認コードが出ています。同じなら許可してください。心当たりがなければ拒否してください。"),
     mine ? el("div", { class: "note top left" }, "オーナーの端末は PC の MCSM から許可してください。")
-      : el("div", {}, rp ? rp.node : null, el("div", { class: "modal-btns" },
-        el("button", { onclick: () => decide(false) }, "拒否"), el("button", { class: "pri", onclick: () => decide(true) }, "許可"))));
+      : el("div", {}, rp ? rp.node : null, admin ? el("div", { class: "note top left" }, (isAcc ? "管理者の招待" : "管理者の端末") + "は PC の MCSM から許可してください。") : null,
+        el("div", { class: "modal-btns" }, el("button", { class: "needs-online", onclick: () => decide(false) }, "拒否"),
+          admin ? null : el("button", { class: "pri needs-online", onclick: () => decide(true) }, "許可"))));
 }
 
 // ---------- アカウント ----------
@@ -133,12 +135,12 @@ async function removeDevice(dv, reload) {
 function accountCard(a, reload) {
   const owner = a.owner, admin = a.role === "admin";
   const devs = (a.device_list || []).map((dv) => el("div", { class: "srow" },
-    el("span", { class: "muted small grow" }, `${deviceIcon(dv.label)} ${dv.label} ・ ${dv.session === false ? "ログアウト中 ・ " : ""}${ago(now() - dv.last_seen)} ・ ${dv.ip}`),
-    owner ? null : el("button", { class: "sm", title: "この端末を外します。次に使うときは、ログインと PC の許可がもう一度要ります。", "aria-label": `${dv.label} をログアウト`, onclick: () => removeDevice(dv, reload) }, "ログアウト")));
+    el("span", { class: "muted small grow" }, `${deviceIcon(dv.label)} ${dv.label} ・ ${dv.session === false ? "ログアウト中 ・ " : ""}${ago(now() - dv.last_seen)} ・ ${whereText(dv.ip)}`),
+    owner ? null : el("button", { class: "sm needs-online", title: "この端末を外します。次に使うときは、ログインと PC の許可がもう一度要ります。", "aria-label": `${dv.label} をログアウト`, onclick: () => removeDevice(dv, reload) }, "ログアウト")));
   const btns = owner ? [el("span", { class: "muted small" }, "自分の端末とパスワードは「アカウント」から")]
     : admin ? [el("span", { class: "muted small" }, "管理者のアカウントは PC の MCSM からだけ変えられます")]
-      : [el("button", { class: "sm", onclick: () => edit(a, reload) }, "編集"), el("button", { class: "sm", onclick: () => resetPassword(a) }, "パスワードを作り直す"),
-        el("button", { class: "sm dan", onclick: () => ban(a, reload) }, "BAN"), el("button", { class: "sm dan", onclick: () => remove(a, reload) }, "削除")];
+      : [el("button", { class: "sm needs-online", onclick: () => edit(a, reload) }, "編集"), el("button", { class: "sm needs-online", onclick: () => resetPassword(a) }, "パスワードを作り直す"),
+        el("button", { class: "sm dan needs-online", onclick: () => ban(a, reload) }, "BAN"), el("button", { class: "sm dan needs-online", onclick: () => remove(a, reload) }, "削除")];
   return el("div", { class: "card inset" },
     el("div", { class: "head", style: "margin-bottom:4px" }, el("span", { class: "badge r-" + a.role, "aria-hidden": "true" }, owner ? "👑" : a.name.slice(0, 1).toUpperCase()),
       el("b", {}, a.name), el("span", { class: "pill" }, owner ? "オーナー" : a.role_label)),
@@ -154,7 +156,7 @@ function banRow(b, reload) {
     reload();
   };
   return el("div", { class: "srow" }, el("span", { class: "grow" }, `${b.name}  (${new Date((b.at || 0) * 1000).toLocaleDateString("ja-JP")}) ・ ${extra.join(" ・ ")}`),
-    el("button", { class: "sm", onclick: un }, "解除"));
+    el("button", { class: "sm needs-online", onclick: un }, "解除"));
 }
 
 export function renderRemote(main) {
@@ -178,7 +180,7 @@ export function renderRemote(main) {
     el("div", { class: "col-narrow" },
       pend,
       el("div", { class: "card" },
-        el("div", { class: "head" }, el("h3", { style: "margin:0" }, "アカウント"), el("button", { class: "pri", style: "margin-left:auto", onclick: () => invite(load) }, "+ 招待を作る")),
+        el("div", { class: "head" }, el("h3", { style: "margin:0" }, "アカウント"), el("button", { class: "pri needs-online", style: "margin-left:auto", onclick: () => invite(load) }, "+ 招待を作る")),
         el("div", { class: "muted small", style: "margin-bottom:10px" }, "Web版と Android アプリは同じアカウントで使えます。新しい端末でログインすると、ここと PC に許可の画面が出ます。" + ADMIN_NOTE + "。"),
         accs),
       el("div", { class: "card" }, el("h3", {}, "BAN リスト"),

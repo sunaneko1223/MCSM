@@ -453,6 +453,13 @@ class WebAuth:
             items = self.data["devices"] if kind == "devices" else self.data["pending"]
             return oid is not None and any(x["id"] == item_id and x["account"] == oid for x in items)
 
+    def pending_role(self, pending_id: str) -> str | None:
+        """許可待ちのアカウントの今の役割(招待で決めたもの、または許可済みのアカウントの役割)。"""
+        with self._lock:
+            p = next((x for x in self.data["pending"] if x["id"] == pending_id), None)
+            a = p and next((x for x in self.data["accounts"] if x["id"] == p["account"]), None)
+            return a["role"] if a else None
+
     def _acc(self, account_id: str) -> dict:
         acc = next((a for a in self.data["accounts"] if a["id"] == account_id and a["approved"]), None)
         if acc is None:

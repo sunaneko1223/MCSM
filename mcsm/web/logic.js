@@ -263,7 +263,17 @@ function isInternetIp(ip) {
   const h = ip.toLowerCase();
   return !(h === "::1" || h === "::" || /^fe[89ab]/.test(h) || /^f[cd]/.test(h));
 }
-export const internetIps = (devices) => [...new Set((devices || []).map((d) => String(d.ip || "")).filter(isInternetIp))].sort();
+// 場所の表示(PC の web_tab.where_text と同じ): アドレスのあとに 家の中 / 家の外 / Tailscale / この PC
+export function whereText(ip) {
+  const s = String(ip || "");
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(s);
+  const label = !v4 && !s.includes(":") || s === "0.0.0.0" || s === "::" ? ""
+    : /^127\./.test(s) || s === "::1" ? "この PC"
+      : v4 && +v4[1] === 100 && +v4[2] >= 64 && +v4[2] < 128 ? "Tailscale"
+        : isInternetIp(s) ? "家の外" : "家の中";
+  return label ? `${s}(${label})` : s;
+}
+export const internetIps =(devices) => [...new Set((devices || []).map((d) => String(d.ip || "")).filter(isInternetIp))].sort();
 
 // Web から選べる役割(管理者にするのは PC の MCSM から)。[値, 名前, 説明]
 export const WEB_ROLES = [["operator", "オペレーター", "起動・停止・コマンド・プレイヤー管理・バックアップ"],
