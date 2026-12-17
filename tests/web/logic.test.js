@@ -58,3 +58,50 @@ test("whereFromHost edges", () => {
   assert.equal(L.whereFromHost("PC.TS.NET:443"), "Tailscale");
   assert.equal(L.whereFromHost("[::1]:8080"), "家の中(LAN)");
 });
+test("can", () => {
+  assert.equal(L.can({ role: "operator" }, "operate"), true);
+  assert.equal(L.can({ role: "viewer" }, "operate"), false);
+  assert.equal(L.can({ role: "admin", owner: false }, "owner"), false);
+  assert.equal(L.can({ role: "admin", owner: true }, "owner"), true);
+  assert.equal(L.can({ role: "viewer" }, "view"), true);
+  assert.equal(L.can(null, "view"), false);
+});
+test("historyPush keeps newest and no repeats", () => {
+  assert.deepEqual(L.historyPush(["a", "b"], "b"), ["a", "b"]);
+  assert.deepEqual(L.historyPush(["a"], "c", 2), ["a", "c"]);
+  assert.deepEqual(L.historyPush(["a", "c"], "d", 2), ["c", "d"]);
+  const list = ["x"];
+  L.historyPush(list, "y");
+  assert.deepEqual(list, ["x"]);
+});
+test("fmtUptime like the Windows app", () => {
+  assert.equal(L.fmtUptime(null, 1000), "—");
+  assert.equal(L.fmtUptime(1000, 1000 + 3 * 3600 + 12 * 60 + 5), "3時間12分");
+  assert.equal(L.fmtUptime(1000, 1000 + 5 * 60 + 3), "5分3秒");
+});
+test("memPair like the Windows app", () => {
+  assert.equal(L.memPair(2867, 6144), "2.8 / 6 GB");
+  assert.equal(L.memPair(350, 4096), "350 MB / 4 GB");
+  assert.equal(L.memPair(2048, null), "2 GB");
+  assert.equal(L.memPair(350, null), "350 MB");
+});
+test("lanIp picks the first home address", () => {
+  assert.equal(L.lanIp(["https://mc.example.com", "http://192.168.1.20:8080", "http://10.0.0.2:8080"]), "192.168.1.20");
+  assert.equal(L.lanIp(["https://pc.tail1.ts.net"]), "");
+  assert.equal(L.lanIp(undefined), "");
+});
+test("viewKey changes only with the route or the server names", () => {
+  const a = L.viewKey({ page: "server", server: "s1", tab: "dash" }, ["s1", "s2"]);
+  assert.equal(a, L.viewKey({ page: "server", server: "s1", tab: "dash" }, ["s2", "s1"]));
+  assert.notEqual(a, L.viewKey({ page: "server", server: "s1", tab: "console" }, ["s1", "s2"]));
+  assert.notEqual(a, L.viewKey({ page: "server", server: "s1", tab: "dash" }, ["s1"]));
+});
+test("innerTabs follow the server kind", () => {
+  const keys = (s) => L.innerTabs(s).map((t) => t[0]).join(",");
+  assert.equal(keys({ kind: { key: "paper", addons: true, addon_label: "プラグイン" } }),
+    "dash,console,players,worlds,plugins,backups,schedules,settings");
+  assert.equal(keys({ kind: { key: "vanilla", addons: false } }), "dash,console,players,worlds,backups,schedules,settings");
+  assert.equal(keys({ kind: { key: "velocity", proxy: true, addons: true } }), "dash,console,plugins,backups,schedules,settings");
+  assert.deepEqual(L.innerTabs({ kind: { key: "bds", addons: false } })[4], ["plugins", "Addon"]);
+  assert.deepEqual(L.innerTabs({ kind: { key: "fabric", addons: true, addon_label: "Mod" } })[4], ["plugins", "Mod"]);
+});

@@ -23,18 +23,13 @@ const serverHash = (name) => routeHash({ page: "server", server: name, tab: "das
 let cur = null; // いまの骨組み { route, strip, sel }
 
 // ---------- つながっていないとき: .needs-online を押せなくする ----------
+// つながり方が変わったときと、ページ(や後から足した部品)を出したあとに呼ぶ
 export function applyOnline() {
   for (const e of document.querySelectorAll(".needs-online")) {
     if (!state.online && !e.disabled) { e.disabled = true; e.dataset.off = "1"; } // 元から押せないものは触らない
     else if (state.online && e.dataset.off) { e.disabled = false; delete e.dataset.off; }
   }
 }
-let syncQueued = false;
-new MutationObserver(() => {
-  if (syncQueued) return;
-  syncQueued = true;
-  setTimeout(() => { syncQueued = false; applyOnline(); }, 0);
-}).observe(document.body, { attributes: true, attributeFilter: ["class"], childList: true, subtree: true });
 
 // ---------- ホーム画面に追加 ----------
 let installEvent = null;

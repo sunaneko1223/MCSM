@@ -69,3 +69,58 @@ export function whereFromHost(host) {
   if (a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "家の中(LAN)";
   return "インターネット";
 }
+
+// 役割でできること。need: "view" | "operate" | "admin" | "owner"(ボタンを隠すだけ。最後に止めるのは PC の RULES)
+const LEVEL = { viewer: 0, operator: 1, admin: 2 };
+export function can(me, need) {
+  if (!me || !(me.role in LEVEL)) return false;
+  if (need === "owner") return me.role === "admin" && !!me.owner;
+  return LEVEL[me.role] >= ({ view: 0, operate: 1, admin: 2 }[need] ?? 9);
+}
+
+// コマンドの履歴に足す(最後と同じなら足さない。多ければ古いものを捨てる)。元の配列は変えない
+export function historyPush(list, cmd, max = 50) {
+  if (list[list.length - 1] === cmd) return list;
+  return [...list, cmd].slice(-max);
+}
+
+// 稼働時間(Windows 版の fmt_uptime と同じ)。秒は UNIX 時刻
+export function fmtUptime(startedAt, now = Date.now() / 1000) {
+  if (!startedAt) return "—";
+  const s = Math.max(0, Math.floor(now - startedAt));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? `${h}時間${m}分` : `${m}分${s % 60}秒`;
+}
+
+// 「2.8 / 6 GB」。1GB 未満は「350 MB / 4 GB」(Windows 版の mem_pair と同じ)
+const gb = (mb) => (mb / 1024).toFixed(1).replace(/\.?0$/, "");
+export function memPair(used, total) {
+  if (!total) return used >= 1024 ? `${gb(used)} GB` : `${Math.round(used)} MB`;
+  return used < 1024 ? `${Math.round(used)} MB / ${gb(total)} GB` : `${gb(used)} / ${gb(total)} GB`;
+}
+
+// PC の Web版のアドレス(http://IP:ポート の並び)から、家の中の IP を1つ
+export function lanIp(addresses) {
+  for (const a of addresses || []) {
+    const m = String(a).match(/^https?:\/\/([^/:]+)/);
+    if (m && !/^(127\.|localhost$)/.test(m[1]) && whereFromHost(m[1]) === "家の中(LAN)") return m[1];
+  }
+  return "";
+}
+
+// 画面を作り直すかどうかの印。ページ・サーバー・タブか、サーバーの名前の組が変わったときだけ変わる
+export function viewKey(route, names) {
+  return JSON.stringify([route.page, route.server || "", route.tab || "", [...names].sort()]);
+}
+
+// サーバーの中のタブ(Windows 版の ServerDetailPage と同じ並び)。プロキシにはプレイヤーとワールドがない
+const INNER = [["dash", "ダッシュボード"], ["console", "コンソール"], ["players", "プレイヤー"], ["worlds", "ワールド"],
+  ["plugins", "プラグイン"], ["backups", "バックアップ"], ["schedules", "スケジュール"], ["settings", "設定"]];
+export function innerTabs(s) {
+  const k = (s && s.kind) || {};
+  return INNER.filter(([key]) => {
+    if (key === "players" || key === "worlds") return !k.proxy;
+    if (key === "plugins") return k.addons || k.key === "bds";
+    return true;
+  }).map(([key, label]) => (key === "plugins" ? [key, k.key === "bds" ? "Addon" : k.addon_label || label] : [key, label]));
+}
