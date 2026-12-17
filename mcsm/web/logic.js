@@ -110,7 +110,8 @@ export function lanIp(addresses) {
 
 // 画面を作り直すかどうかの印。ページ・サーバー・タブか、サーバーの名前の組が変わったときだけ変わる
 export function viewKey(route, names) {
-  return JSON.stringify([route.page, route.server || "", route.tab || "", [...names].sort()]);
+  // 作成の画面は、サーバーが増えても(自分が作ったものでも)作り直さない: 書きかけと進み具合が消えるため
+  return JSON.stringify([route.page, route.server || "", route.tab || "", route.page === "create" ? [] : [...names].sort()]);
 }
 
 // サーバーの中のタブ(Windows 版の ServerDetailPage と同じ並び)。プロキシにはプレイヤーとワールドがない
@@ -229,4 +230,19 @@ export function jvmPresets(info, xmxMb) {
   out.push(["G1GC(軽め)", "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200", "Aikar's より控えめな設定", false]);
   if (java >= 21) out.push(["ZGC", java < 23 ? "-XX:+UseZGC -XX:+ZGenerational" : "-XX:+UseZGC", `Java ${java}向け。メモリが多い(16GB以上)ときに止まりにくい`, false]);
   return out;
+}
+
+// ---------- サーバーの作成(Windows 版の create_wizard と同じ) ----------
+// 次の段へ進めるか。段 0=種類とバージョン、段 1=名前(空でないことだけ。重なりなどは PC の言葉をそのまま出す)
+export function nextStep(step, data) {
+  if (step === 0 && !(data.type && data.version)) return { step, error: "サーバーの種類を選んでください" };
+  if (step === 1 && !String(data.name || "").trim()) return { step, error: "名前を入れてください" };
+  return { step: step + 1, error: "" };
+}
+
+// 人数と種類から、はじめのメモリ(MB)(create_wizard.suggest_memory と同じ)
+export function suggestMemory(players, type) {
+  if (type === "velocity" || type === "bungeecord") return 512;
+  const base = players <= 5 ? 2048 : players <= 10 ? 3072 : players <= 20 ? 4096 : 6144;
+  return base + (["fabric", "legacy_fabric", "forge", "neoforge", "quilt"].includes(type) ? 1024 : 0);
 }

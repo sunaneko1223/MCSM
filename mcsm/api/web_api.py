@@ -137,6 +137,11 @@ def web_jvm_args_ok(raw) -> bool:
     return True
 
 
+def java_paths(listing: dict) -> set[str]:
+    """/java/installs の返事から、選んでよい Java の場所(MCSM が入れたものと、PC で見つけたもの)。"""
+    return {str(j.get("path")) for key in ("managed", "others") for j in listing.get(key) or []}
+
+
 def clean_settings(d: dict) -> dict:
     """管理者以外に返す設定。PC の中の場所・起動の設定・一覧にない項目(rcon.password など)は見せない。"""
     out = {k: v for k, v in d.items() if k not in ("dir", "launch")}
@@ -392,7 +397,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     async def _installs() -> set[str]:
         r = await inner.get("/api/v1/java/installs", headers=H)
         try:
-            return {str(j.get("path")) for j in r.json().get("installs", [])}
+            return java_paths(r.json())
         except ValueError:
             return set()
 

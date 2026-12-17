@@ -1,7 +1,7 @@
 /* 画面の骨組み: 左のメニュー・サーバーのタブ・つながっていない帯・右下の作業の枠。
    各ページは renderShell(route, content) の content(main) で中身を入れる。 */
 import { api, auth, el, state } from "./core.js";
-import { routeHash, tabsAfterClose, tabsAfterOpen, whereFromHost } from "./logic.js";
+import { can, routeHash, tabsAfterClose, tabsAfterOpen, whereFromHost } from "./logic.js";
 
 const TABS_KEY = "mcsm.tabs";
 export const DOT = { RUNNING: "run", STARTING: "start", STOPPING: "start", CRASHED: "crash" };
@@ -98,6 +98,7 @@ function side(route) {
       el("a", { class: "small", href: "#", onclick: (e) => { e.preventDefault(); otherPcs(); } }, "ほかの PC は?")),
     nav(dash ? serverHash(dash) : "#/list", "▦", "ダッシュボード", route.page === "server"),
     nav("#/list", "☰", "サーバー一覧", route.page === "list"),
+    can(me, "admin") ? nav("#/create", "＋", "サーバーを作成", route.page === "create") : null,
     nav("#/account", "☺", "アカウント", route.page === "account"),
     me.owner ? nav("#/remote", "⇄", "API & Remote", route.page === "remote") : null,
     el("div", { class: "me" },

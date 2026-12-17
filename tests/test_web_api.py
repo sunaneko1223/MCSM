@@ -123,3 +123,10 @@ def test_web_management_is_owner_only(method, path) -> None:
 @pytest.mark.parametrize("method,path", [("POST", "/servers/a/icon"), ("GET", "/system"), ("POST", "/plan")])
 def test_parity_routes_need_admin(method, path) -> None:
     assert web_api.rule_for(method, path)[0] == web_api.ADMIN
+
+
+def test_java_paths_collects_managed_and_found() -> None:
+    # /java/installs が返すのは managed(MCSM が入れた)と others(PC で見つけた)。どちらも選んでよい
+    listing = {"managed": [{"path": "C:\\m\\21\\bin\\java.exe"}], "others": [{"path": "C:\\j\\bin\\java.exe", "major": 17}]}
+    assert web_api.java_paths(listing) == {"C:\\m\\21\\bin\\java.exe", "C:\\j\\bin\\java.exe"}
+    assert web_api.java_paths({}) == set()

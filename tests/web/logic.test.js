@@ -164,3 +164,26 @@ test("jvmPresets fit the server type, version and memory", () => {
   assert.equal(big.at(-1)[1], "-XX:+UseZGC -XX:+ZGenerational");
   assert.equal(L.jvmPresets({ type: "paper", java_major: 23 }, 2048).at(-1)[1], "-XX:+UseZGC");
 });
+
+test("nextStep needs type and name", () => {
+  assert.equal(L.nextStep(0, {}).error, "サーバーの種類を選んでください");
+  assert.equal(L.nextStep(0, { type: "paper" }).error, "サーバーの種類を選んでください");
+  assert.deepEqual(L.nextStep(0, { type: "paper", version: "1.21.4" }), { step: 1, error: "" });
+  assert.equal(L.nextStep(1, { type: "paper", version: "1.21.4", name: "" }).error, "名前を入れてください");
+  assert.equal(L.nextStep(1, { type: "paper", version: "1.21.4", name: "  " }).error, "名前を入れてください");
+  assert.deepEqual(L.nextStep(1, { type: "paper", version: "1.21.4", name: "survival" }), { step: 2, error: "" });
+});
+
+test("suggestMemory follows players and type", () => {
+  assert.equal(L.suggestMemory(5, "paper"), 2048);
+  assert.equal(L.suggestMemory(10, "paper"), 3072);
+  assert.equal(L.suggestMemory(20, "paper"), 4096);
+  assert.equal(L.suggestMemory(21, "paper"), 6144);
+  assert.equal(L.suggestMemory(5, "fabric"), 3072);
+  assert.equal(L.suggestMemory(50, "velocity"), 512);
+});
+
+test("viewKey ignores server names on the create page (a new server must not reset the wizard)", () => {
+  const c = { page: "create" };
+  assert.equal(L.viewKey(c, ["s1"]), L.viewKey(c, ["s1", "web1"]));
+});
