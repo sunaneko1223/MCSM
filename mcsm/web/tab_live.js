@@ -36,8 +36,8 @@ async function copyText(text, msg) {
 }
 
 // 1 行の文字を聞く(キャンセルは null)
-function ask(title, labelText, placeholder) {
-  const inp = el("input", { placeholder: placeholder || "", "aria-label": labelText, autocapitalize: "off" });
+export function ask(title, labelText, placeholder, value) {
+  const inp = el("input", { placeholder: placeholder || "", "aria-label": labelText, autocapitalize: "off", value: value || "" });
   setTimeout(() => inp.focus(), 0);
   return modal(title, el("label", { class: "f" }, labelText, inp), [{ text: "OK", value: () => inp.value.trim() }]);
 }

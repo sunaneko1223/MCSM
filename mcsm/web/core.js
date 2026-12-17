@@ -65,6 +65,7 @@ async function request(base, method, path, body, watch401) {
 
 export const api = (method, path, body) => request("/web/api/v1", method, path, body, true);
 export const auth = (method, path, body) => request("/web/api/auth", method, path, body, false);
+export const webApi = (method, path, body) => request("/web/api", method, path, body, true); // upload・export など /v1 の外
 export const me = (method, path, body) => request("/web/api/me", method, path, body, true);
 
 function setOnline(online, onEvent) {

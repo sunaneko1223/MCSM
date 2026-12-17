@@ -124,3 +124,55 @@ export function innerTabs(s) {
     return true;
   }).map(([key, label]) => (key === "plugins" ? [key, k.key === "bds" ? "Addon" : k.addon_label || label] : [key, label]));
 }
+
+// 保存の送り方: 変えた項目と、その項目の元の値(PC が、ほかの人と重なっていないか見るため)
+export function changedOnly(base, edited) {
+  const changes = {}, was = {};
+  for (const k of Object.keys(edited)) {
+    if (JSON.stringify(base[k]) === JSON.stringify(edited[k])) continue;
+    changes[k] = edited[k];
+    was[k] = base[k];
+  }
+  return { changes, base: was };
+}
+
+// 大きさ(Windows 版の fmt_size と同じ)
+export function fmtSize(n) {
+  if (!n) return "—";
+  for (const u of ["B", "KB", "MB", "GB"]) {
+    if (n < 1024 || u === "GB") return u === "B" || u === "KB" ? `${n.toFixed(0)} ${u}` : `${n.toFixed(1)} ${u}`;
+    n /= 1024;
+  }
+  return "—";
+}
+
+const p2 = (n) => String(n).padStart(2, "0");
+// 「2026/12/17 09:05」。秒は UNIX 時刻
+export function fmtTime(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  return `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+// 「12秒」「1分05秒」。記録がなければ「—」
+export function fmtDuration(sec) {
+  if (sec === null || sec === undefined) return "—";
+  const s = Math.round(sec);
+  if (s < 1) return "1秒未満";
+  return s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分${p2(s % 60)}秒`;
+}
+
+// 「今日 05:00」「明日 05:00」「12/08 05:00」(Windows 版の fmt_when)
+export function fmtWhen(ts, now = new Date()) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  const day0 = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day0(d) - day0(now)) / 864e5);
+  const day = { 0: "今日", 1: "明日", [-1]: "昨日" }[diff] || `${d.getMonth() + 1}/${p2(d.getDate())}`;
+  return `${day} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+// ファイル名(zip・.mcworld)から、ワールドの名前(フォルダ名)の初めの案
+export function worldFileName(file) {
+  return String(file).replace(/\.(zip|mcworld)$/i, "").replace(/[\\/:*?"<>|]/g, "_");
+}

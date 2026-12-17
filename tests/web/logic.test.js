@@ -105,3 +105,31 @@ test("innerTabs follow the server kind", () => {
   assert.deepEqual(L.innerTabs({ kind: { key: "bds", addons: false } })[4], ["plugins", "Addon"]);
   assert.deepEqual(L.innerTabs({ kind: { key: "fabric", addons: true, addon_label: "Mod" } })[4], ["plugins", "Mod"]);
 });
+test("changedOnly keeps only changed fields and their old values", () => {
+  assert.deepEqual(L.changedOnly({ a: "1", b: "2" }, { a: "1", b: "3" }), { changes: { b: "3" }, base: { b: "2" } });
+  assert.deepEqual(L.changedOnly({ a: "1" }, { a: "1" }), { changes: {}, base: {} });
+  assert.deepEqual(L.changedOnly({ days: [0, 1] }, { days: [0, 1, 2] }), { changes: { days: [0, 1, 2] }, base: { days: [0, 1] } });
+});
+test("sizes, times, durations", () => {
+  assert.equal(L.fmtSize(0), "—");
+  assert.equal(L.fmtSize(512), "512 B");
+  assert.equal(L.fmtSize(1536), "2 KB");
+  assert.equal(L.fmtSize(5 * 1024 ** 2), "5.0 MB");
+  assert.equal(L.fmtSize(3 * 1024 ** 3), "3.0 GB");
+  assert.equal(L.fmtTime(new Date(2026, 11, 17, 9, 5).getTime() / 1000), "2026/12/17 09:05");
+  assert.equal(L.fmtTime(null), "—");
+  assert.deepEqual([null, 0.2, 12.3, 65].map(L.fmtDuration), ["—", "1秒未満", "12秒", "1分05秒"]);
+});
+test("fmtWhen says today, tomorrow, yesterday or the date", () => {
+  const now = new Date(2026, 11, 17, 12, 0);
+  const at = (d, h, m) => new Date(2026, 11, d, h, m).getTime() / 1000;
+  assert.equal(L.fmtWhen(at(17, 5, 0), now), "今日 05:00");
+  assert.equal(L.fmtWhen(at(18, 5, 0), now), "明日 05:00");
+  assert.equal(L.fmtWhen(at(16, 23, 30), now), "昨日 23:30");
+  assert.equal(L.fmtWhen(at(8, 5, 0), now), "12/08 05:00");
+  assert.equal(L.fmtWhen(null, now), "—");
+});
+test("worldFileName strips extension and bad characters", () => {
+  assert.equal(L.worldFileName("My World.zip"), "My World");
+  assert.equal(L.worldFileName("a:b.mcworld"), "a_b");
+});
