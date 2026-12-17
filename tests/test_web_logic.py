@@ -17,5 +17,5 @@ def test_web_logic() -> None:
 def test_web_files_are_small_and_flat() -> None:
     for p in (ROOT / "mcsm" / "web").iterdir():
         assert p.is_file(), f"{p.name}: サブフォルダは出せない"
-        if p.suffix in (".js", ".css") and p.name != "app.js":  # 古い app.js は Task 13 で消す
+        if p.suffix in (".js", ".css"):
             assert len(p.read_text(encoding="utf-8").splitlines()) <= 800, p.name
