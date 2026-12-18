@@ -564,7 +564,7 @@ class MainWindow(QMainWindow):
         from .web_tab import WebApproveDialog
 
         self.show_window()
-        dlg = WebApproveDialog(self, p, list(self.servers))
+        dlg = WebApproveDialog(self, p)
         self._web_dialogs = getattr(self, "_web_dialogs", [])
         self._web_dialogs.append(dlg)
 
@@ -573,14 +573,31 @@ class MainWindow(QMainWindow):
             self.call(
                 "POST",
                 f"/web/pending/{p['id']}",
-                {"approve": ok, **(dlg.value() if ok else {})},
-                on=lambda _d: (self.toast("許可しました" if ok else "拒否しました"), self.remote_page.web_tab.load()),
+                {"approve": ok},  # 役割なし = 見るだけ・サーバー 0 台(権限の画面を閉じてもそのまま)
+                on=lambda _d: (self.toast("許可しました" if ok else "拒否しました"), self._after_approve(p) if ok else None),
                 on_err=lambda _e: self.toast("許可の時間が過ぎていました(5分)。もう一度ログインしてもらってください", 6000),
             )
             self._web_dialogs.remove(dlg)
 
         dlg.finished.connect(done)
         dlg.open()
+
+    def _after_approve(self, p: dict) -> None:
+        """新しいアカウントを許可したら、続けて役割とサーバーを聞く。"""
+        from .web_tab import ask_role
+
+        if p.get("kind") == "account" and p.get("account"):
+            from .web_tab import where_text
+
+            who = " ・ ".join(x for x in (p.get("label"), where_text(p.get("ip", ""))) if x)
+            title = f"{p.get('name', '')} の権限" + (f"({who})" if who else "")
+            got = ask_role(self, title, list(self.servers), p.get("role", "viewer"), p.get("servers", []))
+            if got is not None:
+                role, servers = got
+                body = {"role": role, "servers": servers}
+                done = lambda _d: (self.toast("権限を決めました"), self.remote_page.account_tab.load())
+                self.call("PUT", f"/web/accounts/{p['account']}", body, on=done)
+        self.remote_page.account_tab.load()
 
     def _ai_confirm(self, ev: dict) -> None:
         """AIが消す操作をしようとしている。はい/いいえ を聞いてコアに返す。"""

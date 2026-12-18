@@ -9,6 +9,7 @@ import json
 import os
 import shutil as _shutil
 import threading as _threading
+import time as _time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from ..core import (
     yamlkv,
 )
 from ..core.command import MAX_PATH_WARN, PRIORITIES, LaunchConfig
+from ..core.conflict import clashes
 from ..core.console import decode_line, strip_ansi
 from ..core.creator import (
     CreateRequest,
@@ -51,6 +53,7 @@ from ..core.ipv6 import global_ipv6 as _global_ipv6
 from ..core.manager import SaveHoldError, ServerManager, StartRefused
 from ..core.precheck import Problem, java_ok, port_in_use, read_port, read_port_v6
 from ..core.properties import PropertiesConflict, PropertiesFile
+from ..core.scheduler import BACKUP_FIELDS, TASK_FIELDS
 from ..core.state import ALLOWED_ACTIONS, State
 from ..core.trash import InUse, TrashUnavailable, delete_permanently, send_to_trash
 from ..core.ziputil import Cancelled as ZipCancelled
@@ -114,6 +117,12 @@ def _norm(p: Path) -> str:
     return os.path.normcase(os.path.abspath(str(p)))
 
 
+def settings_note(actor: str, keys: list[str]) -> str:
+    """設定を保存したときのコンソールの一行。項目は 3 つまで並べ、残りは件数にする。"""
+    shown = "、".join(keys[:3]) + (f" ほか {len(keys) - 3} 件" if len(keys) > 3 else "")
+    return f"{actor} が設定を保存しました({shown})"
+
+
 class ServerService:
     def __init__(
         self,
@@ -132,6 +141,7 @@ class ServerService:
         self.servers_root = Path(servers_root) if servers_root else default_servers_root()
         self._jar_lookup = jar_lookup or sources.jar_for
         self._jobs: dict = {}
+        self._last: dict[str, dict[str, dict]] = {}  # サーバー → まとまり → 最後の変更(設計 5.4。履歴は持たない)
         self._staging_record = registry_path.with_name("creating.json")
         self.backups_root = Path(self._backups_root_arg or backups.default_backups_root())
         self._load()
@@ -220,6 +230,7 @@ class ServerService:
         del self._managers[name]
         self._save()
         self.schedules.remove(name)
+        self._last.pop(name, None)
         self.bus.publish(ServersChanged())
 
     # ---- 設定(ステップ③) ----
@@ -243,6 +254,25 @@ class ServerService:
             return yamlkv.values(path, keys), hashlib.sha256(data).hexdigest()
         pf = PropertiesFile.load(m.dir / "server.properties", raw_utf8=m.kind.edition == "be")
         return pf.values(), pf.fingerprint
+
+    # ---- 保存の競合(設計 5.4) ----
+    def last_change(self, name: str, section: str) -> dict | None:
+        return self._last.get(name, {}).get(section)
+
+    def _check_clash(self, name: str, section: str, current: dict, changes: dict, base: dict | None, force: bool) -> None:
+        """base(読んだときの値)が来ていて、ほかの人が同じ項目を先に変えていたら断る。base がなければ今どおり上書き。"""
+        if base is None or force:
+            return
+        keys = clashes(current, base, changes)
+        if keys:
+            raise ServiceError("conflict", "ほかの人が先に変えました", detail={"keys": keys, "last": self.last_change(name, section)})
+
+    def _record(self, name: str, section: str, actor: str, before: dict, after: dict, keys) -> None:
+        """実際に変わった項目だけ、最後の変更として持ち、コンソールに残す。何も変わっていなければ何もしない。"""
+        diff = {k: [before.get(k), after.get(k)] for k in keys if str(before.get(k)) != str(after.get(k))}
+        if diff:
+            self._last.setdefault(name, {})[section] = {"by": actor, "at": _time.time(), "changes": diff}
+            self.note(name, settings_note(actor, list(diff)))
 
     def get_settings(self, name: str) -> dict:
         m = self._get(name)
@@ -268,7 +298,15 @@ class ServerService:
             "dir": str(m.dir),
         }
 
-    def save_properties(self, name: str, changes: dict[str, str], fingerprint: str | None) -> dict:
+    def save_properties(
+        self,
+        name: str,
+        changes: dict[str, str],
+        fingerprint: str | None,
+        base: dict | None = None,
+        force: bool = False,
+        actor: str = "PC",
+    ) -> dict:
         m = self._get(name)
         schema = self._schema(m)
         if schema is None:
@@ -296,8 +334,10 @@ class ServerService:
             _v, fp = self._read_config(m)
             if fp is None:
                 raise ServiceError("no_config", "pnx.yml がまだありません。一度サーバーを起動すると作られます。")
-            if fp != fingerprint:
+            before = _v
+            if base is None and fp != fingerprint:
                 raise ServiceError("conflict", conflict)
+            self._check_clash(name, "properties", before, changes, base, force)
             try:
                 yamlkv.set_many(path, {k: yamlkv.dump_scalar(str(v), known[k].kind) for k, v in changes.items()})
             except OSError as e:
@@ -305,8 +345,11 @@ class ServerService:
             new_fp = self._read_config(m)[1]
         else:
             pf = PropertiesFile.load(m.dir / "server.properties", raw_utf8=m.kind.edition == "be")
-            if pf.fingerprint != fingerprint:
+            before = pf.values()
+            # base が来たら、ファイルの印ではなく項目ごとに見て、読み直した内容に changes だけを当てる
+            if base is None and pf.fingerprint != fingerprint:
                 raise ServiceError("conflict", conflict)
+            self._check_clash(name, "properties", before, changes, base, force)
             for k, v in changes.items():
                 pf.set(k, str(v))
             try:
@@ -316,6 +359,7 @@ class ServerService:
             except OSError as e:
                 raise ServiceError("io", f"保存できませんでした({e})。元のファイルは変わっていません。") from e
             new_fp = pf.fingerprint
+        self._record(name, "properties", actor, before, {k: str(v) for k, v in changes.items()}, changes)
         running = m.state in (State.STARTING, State.RUNNING, State.STOPPING)
         return {"fingerprint": new_fp, "restart_needed": running}
 
@@ -334,9 +378,13 @@ class ServerService:
             "addon_ext": k.addon_ext,
         }
 
-    def save_launch(self, name: str, launch: dict) -> None:
+    def save_launch(self, name: str, launch: dict, base: dict | None = None, force: bool = False, actor: str = "PC") -> None:
         m = self._get(name)
         self._stopped(m, "起動設定の変更")
+        before = asdict(m.launch)
+        ja = launch.get("jvm_args")
+        changes = launch | {"jvm_args": ja.split()} if isinstance(ja, str) else launch
+        self._check_clash(name, "launch", before, changes, base, force)
         try:
             xmx = int(launch.get("xmx_mb", m.launch.xmx_mb))
             xms = int(launch.get("xms_mb", m.launch.xms_mb))
@@ -358,9 +406,34 @@ class ServerService:
         auto = launch.get("auto_restart", m.launch.auto_restart)
         if not isinstance(auto, bool):
             raise ServiceError("invalid", "自動再起動の設定が正しくありません")
-        m.launch = LaunchConfig(java, m.launch.jar_name, xms, xmx, list(args), prio, auto)
+        m.launch = LaunchConfig(java, m.launch.jar_name, xms, xmx, list(args), prio, auto, list(m.launch.app_args))
         self._save()
+        self._record(name, "launch", actor, before, asdict(m.launch), changes)
         self.bus.publish(ServersChanged())
+
+    def save_backup_settings(self, name: str, d: dict, base: dict | None = None, force: bool = False, actor: str = "PC") -> dict:
+        """自動バックアップの設定。確かめられなければ ScheduleError。"""
+        self._get(name)
+        before = self.schedules.get(name)["backup"]
+        changes = {k: v for k, v in d.items() if k in BACKUP_FIELDS}  # 画面が送り返した PC 側の値(last_run など)は見ない
+        self._check_clash(name, "backup", before, changes, base, force)
+        after = self.schedules.set_backup(name, d)
+        self._record(name, "backup", actor, before, after, changes)
+        self.schedules_changed(name)
+        return after
+
+    def update_schedule(self, name: str, task_id: str, d: dict, base: dict | None = None, force: bool = False, actor: str = "PC") -> dict:
+        """予定を書き換える。見つからない・確かめられなければ ScheduleError。"""
+        self._get(name)
+        section = f"schedule:{task_id}"
+        before = next((t for t in self.schedules.get(name)["tasks"] if t["id"] == task_id), {})
+        changes = {k: v for k, v in d.items() if k in TASK_FIELDS}
+        if before:  # 消されていたら、競合ではなく「見つかりません」にする
+            self._check_clash(name, section, before, changes, base, force)
+        after = self.schedules.update_task(name, task_id, d)
+        self._record(name, section, actor, before, after, changes)
+        self.schedules_changed(name)
+        return after
 
     def set_description(self, name: str, text: str) -> None:
         m = self._get(name)
@@ -424,6 +497,8 @@ class ServerService:
                 pass  # バックアップの付け替えに失敗してもサーバーの名前変更は有効(古い名前のフォルダに残る)
         self._save()
         self.schedules.rename(name, new_name)
+        if name in self._last:
+            self._last[new_name] = self._last.pop(name)
         self.bus.publish(ServersChanged())
         return new_name
 
@@ -444,6 +519,7 @@ class ServerService:
         del self._managers[name]
         self._save()
         self.schedules.remove(name)
+        self._last.pop(name, None)
         self.bus.publish(ServersChanged())
         return {"trashed": not permanent}
 
@@ -665,7 +741,7 @@ class ServerService:
             raise ServiceError("in_use", f"削除できませんでした({e})") from e
         return {"trashed": not permanent}
 
-    def import_world(self, name: str, source: str, new_name: str, activate: bool) -> dict:
+    def import_world(self, name: str, source: str, new_name: str, activate: bool, actor: str = "") -> dict:
         m = self._get(name)
         src = Path(source)
         if not src.exists():
@@ -685,6 +761,8 @@ class ServerService:
             )
             if activate:
                 self.set_active_world(m.name, new_name)
+                if actor:
+                    self.note(name, f"{actor} がワールドを「{new_name}」に切り替えました")
             self._report(job, "取り込みました", 100)
 
         return self._start_job(job, work())
@@ -791,17 +869,19 @@ class ServerService:
                 pass  # ごみ箱が使えないときは消さない(勝手に完全削除はしない)
         return removed
 
-    def create_backup(self, name: str, note: str) -> dict:
+    def create_backup(self, name: str, note: str, actor: str = "") -> dict:
         m = self._get(name)
         job = self._new_job(name, "バックアップしています")
 
         async def work():
             meta = await self._backup(m, job, "manual", note, 0, 99)
             self._report(job, f"バックアップしました({meta['size'] / 1024**2:.0f} MB)", 100)
+            if actor:
+                self.note(name, f"{actor} がバックアップを作りました")
 
         return self._start_job(job, work())
 
-    def restore_backup(self, name: str, backup_id: str) -> dict:
+    def restore_backup(self, name: str, backup_id: str, actor: str = "") -> dict:
         m = self._get(name)
         self._stopped(m, "復元")
         try:
@@ -818,6 +898,8 @@ class ServerService:
             self._report(job, "復元しています", 52)
             await _asyncio.to_thread(backups.restore, m.dir, z, self._progress_cb(job, "復元中", 52, 99), job.cancel)
             self._report(job, "復元しました", 100)
+            if actor:
+                self.note(name, f"{actor} がバックアップから戻しました")
 
         return self._start_job(job, work())
 
@@ -2050,6 +2132,12 @@ class ServerService:
 
     def online_of(self, name: str) -> list[str]:
         return list(self._get(name).online)
+
+    def note(self, name: str, text: str) -> None:
+        """「誰が何をしたか」をそのサーバーのコンソールに残す。サーバーがなければ何もしない。"""
+        m = self._managers.get(name)
+        if m:
+            m._say(text)
 
     def say(self, name: str, text: str) -> None:
         """コンソールにMCSMのメッセージを出す(サーバーには送らない)。"""

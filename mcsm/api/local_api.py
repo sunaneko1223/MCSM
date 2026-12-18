@@ -60,6 +60,12 @@ class FixJavaBody(BaseModel):
     start: bool = False
 
 
+def actor(request: Request) -> str:
+    """操作した人の名前。local API はトークン必須なので、このヘッダーを付けられるのは Web の入口(MCSM 自身)だけ。"""
+    who = "".join(c for c in request.headers.get("x-mcsm-actor", "") if c.isprintable())
+    return who[:32] or "PC"
+
+
 class AddServer(BaseModel):
     name: str
     dir: str
@@ -134,6 +140,8 @@ class CreateBody(BaseModel):
 class PropsBody(BaseModel):
     changes: dict[str, str]
     fingerprint: str | None = None
+    base: dict | None = None  # 読んだときの値。あれば項目ごとに競合を見る(設計 5.4)
+    force: bool = False
 
 
 class LaunchBody(BaseModel):
@@ -143,6 +151,8 @@ class LaunchBody(BaseModel):
     jvm_args: list[str] | str | None = None
     priority: str | None = None
     auto_restart: bool | None = None
+    base: dict | None = None
+    force: bool = False
 
 
 class InfoBody(BaseModel):
@@ -252,6 +262,7 @@ class DiscordBody(BaseModel):
     token: str | None = None
     servers: dict | None = None
     roles: list | None = None
+    members: list | None = None
 
 
 class DiscordTokenBody(BaseModel):
@@ -333,6 +344,12 @@ class WebCertBody(BaseModel):
     key_b64: str | None = None
 
 
+class WebInviteBody(BaseModel):
+    role: str = "viewer"
+    servers: list[str] | str = []
+    hours: int = 24
+
+
 class WebDecideBody(BaseModel):
     approve: bool
     role: str | None = None
@@ -342,6 +359,19 @@ class WebDecideBody(BaseModel):
 class WebAccountBody(BaseModel):
     role: str
     servers: list[str] | str
+
+
+class WebOwnerBody(BaseModel):
+    name: str
+    password: str
+
+
+class WebPasswordBody(BaseModel):
+    password: str
+
+
+class WebBanBody(BaseModel):
+    ip: bool = False
 
 
 class PackToggleBody(BaseModel):
@@ -553,27 +583,34 @@ def create_app(
         return await asyncio.to_thread(service.system_usage)
 
     @app.post("/api/v1/servers/{name}/start", dependencies=[r])
-    async def start(name: str):
+    async def start(name: str, request: Request):
         warns = await service.start(name)
+        service.note(name, f"{actor(request)} が起動しました")
         return {"warnings": [asdict(w) for w in warns]}
 
     @app.post("/api/v1/servers/{name}/stop", dependencies=[r])
-    async def stop(name: str):
+    async def stop(name: str, request: Request):
         await service.stop(name)
+        service.note(name, f"{actor(request)} が停止しました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/restart", dependencies=[r])
-    async def restart(name: str):
+    async def restart(name: str, request: Request):
         await service.restart(name)
+        service.note(name, f"{actor(request)} が再起動しました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/kill", dependencies=[r])
-    async def kill(name: str, body: KillBody):
-        return {"ok": await service.kill(name, body.confirm)}
+    async def kill(name: str, body: KillBody, request: Request):
+        ok = await service.kill(name, body.confirm)
+        if ok:
+            service.note(name, f"{actor(request)} が強制終了しました")
+        return {"ok": ok}
 
     @app.post("/api/v1/servers/{name}/command", dependencies=[r])
-    async def command(name: str, body: CommandBody):
+    async def command(name: str, body: CommandBody, request: Request):
         await service.send_command(name, body.text)
+        service.note(name, f"{actor(request)} がコマンドを実行: /{' '.join(body.text.split()).lstrip('/')[:200]}")
         return {"ok": True}
 
     # ---- 設定・プレイヤー・削除(ステップ③) ----
@@ -582,12 +619,13 @@ def create_app(
         return service.get_settings(name)
 
     @app.post("/api/v1/servers/{name}/properties", dependencies=[r])
-    async def save_props(name: str, body: PropsBody):
-        return service.save_properties(name, body.changes, body.fingerprint)
+    async def save_props(name: str, body: PropsBody, request: Request):
+        return service.save_properties(name, body.changes, body.fingerprint, body.base, body.force, actor(request))
 
     @app.post("/api/v1/servers/{name}/launch", dependencies=[r])
-    async def save_launch(name: str, body: LaunchBody):
-        service.save_launch(name, body.model_dump(exclude_none=True))
+    async def save_launch(name: str, body: LaunchBody, request: Request):
+        launch = body.model_dump(exclude_none=True, exclude={"base", "force"})
+        service.save_launch(name, launch, body.base, body.force, actor(request))
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/info", dependencies=[r])
@@ -647,13 +685,15 @@ def create_app(
         return await service.list_worlds(name)
 
     @app.post("/api/v1/servers/{name}/worlds/active", dependencies=[r])
-    async def worlds_active(name: str, body: WorldActiveBody):
+    async def worlds_active(name: str, body: WorldActiveBody, request: Request):
         service.set_active_world(name, body.world)
+        service.note(name, f"{actor(request)} がワールドを「{body.world}」に切り替えました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/worlds/new", dependencies=[r])
-    async def worlds_new(name: str, body: WorldNewBody):
+    async def worlds_new(name: str, body: WorldNewBody, request: Request):
         service.new_world(name, body.world, body.seed)
+        service.note(name, f"{actor(request)} がワールドを「{body.world.strip()}」に切り替えました")
         return {"ok": True}
 
     @app.post("/api/v1/servers/{name}/worlds/delete", dependencies=[r])
@@ -661,8 +701,8 @@ def create_app(
         return await service.delete_world(name, body.world, body.permanent)
 
     @app.post("/api/v1/servers/{name}/worlds/import", dependencies=[r])
-    async def worlds_import(name: str, body: WorldImportBody):
-        return {"job": service.import_world(name, body.source, body.name.strip(), body.activate)}
+    async def worlds_import(name: str, body: WorldImportBody, request: Request):
+        return {"job": service.import_world(name, body.source, body.name.strip(), body.activate, actor(request))}
 
     @app.post("/api/v1/servers/{name}/worlds/export", dependencies=[r])
     async def worlds_export(name: str, body: WorldExportBody):
@@ -680,14 +720,14 @@ def create_app(
         return service.list_backups(name)
 
     @app.post("/api/v1/servers/{name}/backups", dependencies=[r])
-    async def backups_create(name: str, body: BackupBody):
-        return {"job": service.create_backup(name, body.note)}
+    async def backups_create(name: str, body: BackupBody, request: Request):
+        return {"job": service.create_backup(name, body.note, actor(request))}
 
     @app.post("/api/v1/servers/{name}/backups/restore", dependencies=[r])
-    async def backups_restore(name: str, body: RestoreBody):
+    async def backups_restore(name: str, body: RestoreBody, request: Request):
         if body.confirm_name != name:
             raise ServiceError("confirm_required", "確認のため、サーバー名を正しく入力してください")
-        return {"job": service.restore_backup(name, body.backup_id)}
+        return {"job": service.restore_backup(name, body.backup_id, actor(request))}
 
     @app.post("/api/v1/servers/{name}/backups/{backup_id}/delete", dependencies=[r])
     async def backups_delete(name: str, backup_id: str, body: BackupDeleteBody):
@@ -899,6 +939,13 @@ def create_app(
         except sched.ScheduleError as e:
             raise ServiceError("invalid", str(e)) from e
 
+    def _base_force(body: dict) -> tuple[dict | None, bool]:
+        """本文から base・force を取り出す(残りが保存する値)。"""
+        base = body.pop("base", None)
+        if base is not None and not isinstance(base, dict):
+            raise ServiceError("invalid", "base が正しくありません")
+        return base, body.pop("force", False) is True
+
     @app.get("/api/v1/servers/{name}/schedules", dependencies=[r])
     async def schedules(name: str):
         return _sched_view(name)
@@ -911,11 +958,9 @@ def create_app(
         return t
 
     @app.put("/api/v1/servers/{name}/schedules/{tid}", dependencies=[r])
-    async def schedule_update(name: str, tid: str, body: dict):
-        service._get(name)
-        t = _sched_err(lambda: service.schedules.update_task(name, tid, body))
-        service.schedules_changed(name)
-        return t
+    async def schedule_update(name: str, tid: str, body: dict, request: Request):
+        base, force = _base_force(body)
+        return _sched_err(lambda: service.update_schedule(name, tid, body, base, force, actor(request)))
 
     @app.delete("/api/v1/servers/{name}/schedules/{tid}", dependencies=[r])
     async def schedule_delete(name: str, tid: str):
@@ -939,10 +984,9 @@ def create_app(
         return _sched_view(name)["backup"]
 
     @app.post("/api/v1/servers/{name}/backup-settings", dependencies=[r])
-    async def backup_settings_set(name: str, body: dict):
-        service._get(name)
-        _sched_err(lambda: service.schedules.set_backup(name, body))
-        service.schedules_changed(name)
+    async def backup_settings_set(name: str, body: dict, request: Request):
+        base, force = _base_force(body)
+        _sched_err(lambda: service.save_backup_settings(name, body, base, force, actor(request)))
         return _sched_view(name)["backup"]
 
     # ================= AI連携(ローカルMCP) =================
@@ -1123,7 +1167,7 @@ def create_app(
             discord_bridge.set_config(token=body.token, app_id=me["id"])
         elif body.token == "":
             discord_bridge.set_config(token="")
-        discord_bridge.set_config(enabled=body.enabled, mode=body.mode, servers=body.servers, roles=body.roles)
+        discord_bridge.set_config(enabled=body.enabled, mode=body.mode, servers=body.servers, roles=body.roles, members=body.members)
         after = (discord_bridge.cfg["enabled"], discord_bridge.cfg["mode"], discord_bridge.cfg["token"])
         if after != before:
             if after[0]:
@@ -1135,6 +1179,10 @@ def create_app(
     @app.post("/api/v1/discord/check", dependencies=[r])
     async def discord_check(body: DiscordTokenBody):
         return await check_token(body.token)
+
+    @app.get("/api/v1/discord/guild-members", dependencies=[r])
+    async def discord_guild_members():
+        return await discord_bridge.guild_members()
 
     @app.get("/api/v1/discord/catalog", dependencies=[r])
     async def discord_catalog():
@@ -1272,8 +1320,9 @@ def create_app(
         return webauth.overview()
 
     @app.post("/api/v1/web/invites", dependencies=[r])
-    async def web_invite():
-        tok = webauth.create_invite()
+    async def web_invite(body: WebInviteBody | None = None):
+        b = body or WebInviteBody()
+        tok = webauth.create_invite(b.role, b.servers, b.hours)
         ext = web_box["ext"].urls()  # インターネットから使えるなら、そのアドレスを先に(QR はいちばん上)
         tsu = web_box["ts"].urls()
         ext = [*ext, *([tsu["funnel"]] if tsu["funnel"] else [])]
@@ -1293,6 +1342,34 @@ def create_app(
     @app.delete("/api/v1/web/accounts/{aid}", dependencies=[r])
     async def web_account_delete(aid: str):
         webauth.delete_account(aid)
+        return {"ok": True}
+
+    # オーナーの操作は PC からだけ(web_api の RULES には入れない)
+    @app.post("/api/v1/web/owner", dependencies=[r])
+    async def web_owner_create(body: WebOwnerBody):
+        return {"ok": True, "account": webauth.create_owner(body.name, body.password)}
+
+    @app.post("/api/v1/web/owner/{aid}", dependencies=[r])
+    async def web_owner_make(aid: str):
+        webauth.make_owner(aid)
+        return {"ok": True}
+
+    @app.put("/api/v1/web/accounts/{aid}/password", dependencies=[r])
+    async def web_account_password(aid: str, body: WebPasswordBody):
+        webauth.set_password(aid, body.password)
+        return {"ok": True}
+
+    @app.post("/api/v1/web/accounts/{aid}/ban", dependencies=[r])
+    async def web_ban(aid: str, body: WebBanBody):
+        ids = discord_bridge.discord_ids_of(aid)
+        home = [v for k, v in getattr(web_box["ext"], "ips", {}).items() if k in ("v4", "v6") and v]
+        ban = webauth.ban_account(aid, body.ip, ids, keep_ips=home)
+        discord_bridge.forget_users(ids)
+        return {"ok": True, "ban": ban}
+
+    @app.delete("/api/v1/web/bans/{bid}", dependencies=[r])
+    async def web_unban(bid: str):
+        webauth.unban(bid)
         return {"ok": True}
 
     @app.delete("/api/v1/web/devices/{did}", dependencies=[r])

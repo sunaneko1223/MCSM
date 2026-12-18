@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCSM ログイン周り ラフ</title>
+<style>
+:root{--bg:#0f1115;--panel:#15181e;--card:#1b1f27;--inset:#13161c;--line:#262b35;--border:#3a4150;--text:#e6e8ec;--muted:#aab3c2;--accent:#34d399;--warn:#fbbf24;--danger:#f87171;--mcsm:#60a5fa;--discord:#5865f2}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#3a4150 transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Noto Sans JP","Yu Gothic UI",sans-serif}
+a{color:var(--mcsm);text-decoration:none;cursor:pointer}
+button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 16px;cursor:pointer;width:100%}
+button.pri{background:var(--accent);color:#06281c;border-color:var(--accent);font-weight:700}
+button.dc{background:var(--discord);border-color:var(--discord);font-weight:700}
+input{font:inherit;color:var(--text);background:var(--inset);border:1px solid var(--border);border-radius:8px;padding:10px 12px;width:100%}
+input.bad{border-color:var(--danger)}
+.muted{color:var(--muted)}.small{font-size:12px}
+.wrap{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+.list{background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;font-size:13px}
+.list h4{margin:14px 8px 4px;color:var(--muted);font-size:11px;font-weight:400}
+.list a{display:block;padding:6px 10px;border-radius:6px;color:var(--muted)}
+.list a.on{background:#232833;color:var(--text)}
+.list .new{color:var(--warn);font-size:10px;margin-left:4px}
+.stage{display:grid;place-items:center;padding:24px 16px}
+.box{width:100%;max-width:400px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px 24px}
+.logo{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:20px}
+.logo i{width:32px;height:32px;border-radius:7px;background:linear-gradient(135deg,#3b82f6,#34d399)}
+.pc{display:flex;align-items:center;gap:8px;justify-content:center;margin:6px 0 20px;color:var(--muted);font-size:13px}
+.pc b{color:var(--text)}
+label.f{display:block;color:var(--muted);font-size:12px;margin:14px 0 4px}
+.err{color:var(--danger);font-size:13px;min-height:20px;margin-top:8px}
+.ok{color:var(--accent)}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin:16px 0}
+.or:before,.or:after{content:"";flex:1;border-top:1px solid var(--line)}
+.stack>*+*{margin-top:8px}
+.code{font:700 36px Consolas,monospace;letter-spacing:8px;text-align:center;margin:14px 0 6px}
+.ring{width:56px;height:56px;margin:8px auto;border-radius:50%;border:4px solid var(--line);border-top-color:var(--accent);animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.big{font-size:44px;text-align:center}
+.center{text-align:center}
+.steps{display:flex;justify-content:center;gap:6px;margin-bottom:16px}
+.steps i{width:28px;height:4px;border-radius:2px;background:var(--line)}.steps i.on{background:var(--accent)}
+.role{display:flex;gap:10px;align-items:center;background:var(--inset);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0;text-align:left}
+.pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:99px;color:var(--accent);border:1px solid #2c5a48}
+.meter{height:4px;border-radius:2px;background:var(--line);margin-top:6px}.meter i{display:block;height:100%;border-radius:2px}
+.note{background:#1a2333;border:1px solid #2a3a55;border-radius:10px;padding:10px 12px;font-size:12px;color:var(--muted);margin-top:16px}
+.foot{margin-top:18px;text-align:center;font-size:12px;color:var(--muted)}
+.memo{max-width:400px;margin-top:14px;font-size:12px;color:var(--warn);background:#2a2210;border:1px dashed #6b5414;border-radius:10px;padding:10px 12px}
+.win{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.win .t{background:#1f232b;padding:6px 12px;font-size:12px;color:var(--muted)}
+.win .b{padding:18px}
+.qr{width:150px;height:150px;margin:10px auto;background:repeating-conic-gradient(#e6e8ec 0 25%,#0f1115 0 50%) 0 0/18px 18px;border:8px solid #e6e8ec;border-radius:6px}
+.row2{display:flex;gap:8px}.row2>*{flex:1}
+@media (max-width:700px){
+ .wrap{grid-template-columns:1fr}
+ .list{border-right:0;border-bottom:1px solid var(--line);display:flex;overflow-x:auto;gap:4px;padding:8px;white-space:nowrap}
+ .list h4{display:none}
+ .stage{align-items:start}
+ .card{padding:22px 18px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="list" id="list"></div>
+ <div class="stage"><div class="box" id="box"></div></div>
+</div>
+<script>
+const PC = "sunaneko の PC";
+const logo = `<div class="logo"><i></i>MCSM</div><div class="pc">🖥 <b>${PC}</b></div>`;
+const S = {
+ login: ["ログイン", "ログイン", false, () => `<div class="card">${logo}
+   <label class="f">名前</label><input value="player1" autocomplete="username">
+   <label class="f">パスワード</label><input type="password" value="xxxxxxxx" autocomplete="current-password">
+   <label class="small muted" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" checked style="width:auto">この端末でログインしたままにする</label>
+   <div class="err"></div>
+   <button class="pri" onclick="go('wait')">ログイン</button>
+   <div class="or">または</div>
+   <div class="stack"><button onclick="go('passkey')">🔑 パスキーでログイン</button><button class="dc" onclick="go('discord')">Discord でログイン</button></div>
+   <div class="foot">アカウントがない人は、PC の持ち主に<br>招待リンク(QR)をもらってください</div></div>
+   <div class="memo">案: パスキーは HTTPS でつないだときだけ出す(LAN では出さない)。Discord は、Discord とつないだ人だけ使える。</div>`],
+ loginErr: ["ログイン", "名前かパスワードが違う", false, () => `<div class="card">${logo}
+   <label class="f">名前</label><input value="player1" class="bad"><label class="f">パスワード</label><input type="password" value="xxxx" class="bad">
+   <div class="err">名前かパスワードが違います(あと 3 回まちがえると、10 分待ちになります)</div>
+   <button class="pri">ログイン</button><div class="foot"><a onclick="go('forgot')">パスワードを忘れたとき</a></div></div>
+   <div class="memo">どちらが違うかは言わない(名前があるかどうかを当てられないように)。</div>`],
+ locked: ["ログイン", "まちがえすぎ", false, () => `<div class="card center">${logo}<div class="big">⏳</div>
+   <h3>少し待ってください</h3><p class="muted">パスワードを何度もまちがえたので、この端末からのログインを止めています。</p>
+   <div class="code" style="font-size:28px">09:41</div><p class="muted small">0 になったら、もう一度ためせます</p></div>`],
+ forgot: ["ログイン", "パスワードを忘れた", false, () => `<div class="card center">${logo}<div class="big">🔐</div>
+   <h3>パスワードを忘れたとき</h3><p class="muted">PC の持ち主に、PC の MCSM の「アカウント」から<br>パスワードを作り直してもらってください。</p>
+   <div class="note">メールは使っていないので、自分では作り直せません。作り直すと、ほかの端末からはログアウトします。</div>
+   <button style="margin-top:16px" onclick="go('login')">ログイン画面へ</button></div>`],
+ expired: ["ログイン", "ログインが切れた", false, () => `<div class="card">${logo}
+   <div class="note" style="margin:0 0 6px">しばらく使っていなかったので、ログインが切れました。<br>ログインすると、さっきの画面(survival のコンソール)に戻ります。</div>
+   <label class="f">名前</label><input value="player1"><label class="f">パスワード</label><input type="password">
+   <div class="err"></div><button class="pri">ログイン</button></div>`],
+
+ wait: ["PC の許可", "許可を待つ", false, () => `<div class="card center">${logo}
+   <h3 style="margin:0">PC で許可してください</h3>
+   <p class="muted">はじめての端末です。PC の MCSM に出ている番号が、下と同じか確かめてから許可してもらってください。</p>
+   <div class="code">482 913</div><div class="ring"></div>
+   <p class="muted small">のこり 4:12 ・ 許可されると自動で進みます</p>
+   <button onclick="go('login')">やめる</button></div>
+   <div class="memo">左の「PC 側: 許可の確認」と対になる画面。</div>`],
+ denied: ["PC の許可", "許可されなかった", false, () => `<div class="card center">${logo}<div class="big">✋</div>
+   <h3>許可されませんでした</h3><p class="muted">PC で「拒否」されたか、5 分たって期限が切れました。</p>
+   <button class="pri" onclick="go('login')">もう一度ログインする</button></div>`],
+ banned: ["PC の許可", "BAN された端末", false, () => `<div class="card center">${logo}<div class="big">⛔</div>
+   <h3>この端末は使えません</h3><p class="muted">${PC} の持ち主が、この端末からの利用を止めています。</p>
+   <div class="note">心当たりがないときは、PC の持ち主に聞いてください。</div></div>
+   <div class="memo">理由や、だれが BAN されたかは出さない。</div>`],
+
+ inv1: ["招待から作る", "① 招待を開いた", false, () => `<div class="card">${logo}<div class="steps"><i class="on"></i><i></i><i></i></div>
+   <h3 class="center" style="margin:0">招待されています</h3>
+   <div class="role"><div style="font-size:24px">✉</div><div><b>${PC}</b> から<br><span class="muted small">役割: <span class="pill">オペレーター</span> ・ 期限 あと 23 時間</span></div></div>
+   <p class="muted small">オペレーターは、サーバーの起動・停止・コマンド・バックアップができます。役割は PC の持ち主があとで変えられます。</p>
+   <button class="pri" onclick="go('inv2')">アカウントを作る</button>
+   <div class="foot">もうアカウントがある? <a onclick="go('login')">ログイン</a></div></div>
+   <div class="memo">案: 招待を開いた時点で、どの PC から・どの役割で招待されたかを見せる(今は出ていない)。</div>`],
+ inv2: ["招待から作る", "② 名前とパスワード", false, () => `<div class="card">${logo}<div class="steps"><i class="on"></i><i class="on"></i><i></i></div>
+   <label class="f">名前(英数字と _ 、3〜16 文字)</label><input value="player1"><div class="small ok">✓ 使えます</div>
+   <label class="f">パスワード(8 文字以上)</label><input type="password" value="xxxxxxxxxx">
+   <div class="meter"><i style="width:70%;background:var(--accent)"></i></div><div class="small muted">強さ: ふつう</div>
+   <label class="f">もう一度</label><input type="password" value="xxxxxxxxxx"><div class="small ok">✓ 同じです</div>
+   <div class="err"></div><button class="pri" onclick="go('inv3')">作って、PC の許可を待つ</button></div>
+   <div class="memo">入れながらその場でチェック(名前が使えるか・パスワードが同じか)。押してからエラーにしない。</div>`],
+ inv3: ["招待から作る", "③ 許可を待つ", false, () => `<div class="card center">${logo}<div class="steps"><i class="on"></i><i class="on"></i><i class="on"></i></div>
+   <h3 style="margin:0">あと少しです</h3><p class="muted">PC の MCSM に「新しいアカウント: player1」が出ています。番号が同じか確かめて、許可してもらってください。</p>
+   <div class="code">105 377</div><div class="ring"></div><p class="muted small">のこり 4:48</p>
+   <button onclick="go('done')">(ラフ: 許可されたことにする)</button></div>`],
+ invBad: ["招待から作る", "招待が使えない", false, () => `<div class="card center">${logo}<div class="big">🔗</div>
+   <h3>この招待リンクは使えません</h3><p class="muted">期限が切れたか、もうほかの人が使いました。<br>招待リンクは 1 人 1 回だけ使えます。</p>
+   <div class="note">PC の持ち主に、新しい招待リンクを作ってもらってください。</div>
+   <button style="margin-top:16px" onclick="go('login')">ログイン画面へ</button></div>`],
+ done: ["招待から作る", "はじめてのログイン後", false, () => `<div class="card center">${logo}<div class="big">🎉</div>
+   <h3>使えるようになりました</h3><p class="muted">player1(オペレーター)でログインしています。</p>
+   <div class="note" style="text-align:left">📱 スマホならホーム画面に追加すると、アプリのように開けます。<br>💬 Discord とつなぐと、Discord からも操作できます(アカウントの画面から)。</div>
+   <button class="pri" style="margin-top:16px">はじめる</button></div>`],
+
+ passkey: ["ほかの入り方(案)", "パスキー", true, () => `<div class="card center">${logo}<div class="big">🔑</div>
+   <h3>パスキーでログイン</h3><p class="muted">指紋・顔・PIN で確かめます。ブラウザに出る画面にしたがってください。</p><div class="ring"></div>
+   <button onclick="go('login')">名前とパスワードで入る</button></div>
+   <div class="memo">一度パスワードでログインした端末で、アカウントの画面から登録する。HTTPS のときだけ使える。</div>`],
+ discord: ["ほかの入り方(案)", "Discord でログイン", true, () => `<div class="card center">${logo}
+   <h3 style="margin-top:0">Discord でログイン</h3>
+   <p class="muted">Discord で、MCSM の Bot がいるサーバーに次のコマンドを打ってください。</p>
+   <div class="code" style="font-size:22px;letter-spacing:1px">/mcsm login</div>
+   <p class="muted">Bot から届くボタンを押すと、この画面が自動で進みます。</p><div class="ring"></div>
+   <p class="muted small">合言葉: <b style="color:var(--text)">みどり・くじら</b>(Bot のメッセージと同じか確かめる)</p>
+   <button onclick="go('login')">やめる</button></div>
+   <div class="memo">Discord とつないだ人だけ。本人の Discord で押すので、PC の許可はいらない形にできる(要相談)。</div>`],
+ qr: ["ほかの入り方(案)", "ログイン済みの端末で QR", true, () => `<div class="card center">${logo}
+   <h3 style="margin-top:0">スマホで読んでログイン</h3>
+   <p class="muted">もうログインしている端末(スマホのアプリなど)で、この QR を読んでください。</p>
+   <div class="qr"></div><p class="muted small">60 秒ごとに変わります</p>
+   <button onclick="go('login')">名前とパスワードで入る</button></div>
+   <div class="memo">PC のブラウザで入るとき、ログイン済みのスマホから許可する形。PC の前に戻らなくていい。</div>`],
+
+ pcInvite: ["PC 側(Windows 版)", "招待を作る", false, () => `<div class="win"><div class="t">MCSM ─ 招待を作る</div><div class="b center">
+   <div class="row2" style="margin-bottom:10px"><button>オペレーター ▼</button><button>期限 24 時間 ▼</button></div>
+   <div class="qr"></div><input value="http://192.168.1.20:8080/invite/Kx9…" readonly style="font-size:12px">
+   <div class="row2" style="margin-top:10px"><button>リンクをコピー</button><button>QR を保存</button></div>
+   <p class="muted small">スマホで QR を読むか、リンクを送ってください。1 人 1 回だけ使えます。</p></div></div>
+   <div class="memo">案: 招待を作るときに QR も出す。役割と期限もここで決める。</div>`],
+ pcApprove: ["PC 側(Windows 版)", "許可の確認", false, () => `<div class="win"><div class="t">MCSM ─ 新しい端末からのログイン</div><div class="b">
+   <p style="margin-top:0"><b>player1</b> が、新しい端末からログインしようとしています。</p>
+   <div class="role"><div style="font-size:22px">🌐</div><div>Chrome (Windows)<br><span class="muted small">192.168.1.34 ・ 家の中(LAN)</span></div></div>
+   <p class="muted small">相手の画面の番号と同じですか?</p><div class="code">482 913</div>
+   <div class="row2"><button>拒否</button><button class="pri">許可</button></div></div></div>`],
+};
+const order = Object.keys(S);
+function go(k) { location.hash = k; }
+function render() {
+  const k = S[location.hash.slice(1)] ? location.hash.slice(1) : "login";
+  let g = "", html = "";
+  for (const key of order) {
+    const [grp, label, isNew] = S[key];
+    if (grp !== g) { html += `<h4>${grp}</h4>`; g = grp; }
+    html += `<a class="${key === k ? "on" : ""}" onclick="go('${key}')">${label}${isNew ? '<span class="new">案</span>' : ""}</a>`;
+  }
+  document.getElementById("list").innerHTML = html;
+  document.getElementById("box").innerHTML = S[k][3]();
+}
+addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>

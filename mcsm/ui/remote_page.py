@@ -1,9 +1,9 @@
 """API & Remote の専用ページ(有効/無効はアプリ設定、細かい設定はここ)。
 
-タブ: AI連携 / Web版 / Android版 / Discord / 記録
+タブ: AI連携 / Web版 / Android版 / Discord / アカウント
+- AI連携: 追加したAIアプリ・AIにできること・操作ログ(開け閉めできるパネル)
 - Discord: つなぎ方(Bot / Webhook)・サーバーごとのチャンネル・操作できる人
-- AI連携: つないでいるAIアプリ(+ で追加・外す)と「AIにできること」
-- 記録: AIがいつ・どのアプリから・何をしたか
+- アカウント: Web版とアプリのアカウント・端末・BAN
 """
 
 from __future__ import annotations
@@ -36,12 +36,12 @@ from .. import mcp_clients as mc
 from ..core.ai import PERMS
 from . import theme
 from .app_settings import SetPanel, SetRow, _lb
-from .widgets import StatePill, Switch
+from .widgets import Fold, StatePill, Switch
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
 
-TABS = ("AI連携", "Web版", "Android版", "Discord", "記録")
+TABS = ("AI連携", "Web版", "Android版", "Discord", "アカウント")
 PERM_DESC = {
     "read": "一覧・状態・プレイヤー・過去ログ・設定の値・モニター・ポート・Java・プラグインやワールドや予定の一覧・プラグインの検索。",
     "power": "",
@@ -161,17 +161,19 @@ class RemotePage(QWidget):
         v.addLayout(tabs)
         self.stack = QStackedWidget()
         self.ai_tab = self._build_ai()
-        self.log_tab = self._build_log()
         from .web_tab import WebTab
 
         self.web_tab = WebTab(ctl)
         from .android_tab import AndroidTab
 
-        self.android_tab = AndroidTab()
+        self.android_tab = AndroidTab(ctl)
         from .discord_tab import DiscordTab
 
         self.discord_tab = DiscordTab(ctl)
-        for w in (self.ai_tab, self.web_tab, self.android_tab, self.discord_tab, self.log_tab):
+        from .account_tab import AccountTab
+
+        self.account_tab = AccountTab(ctl)
+        for w in (self.ai_tab, self.web_tab, self.android_tab, self.discord_tab, self.account_tab):
             self.stack.addWidget(w)
         v.addWidget(self.stack, 1)
         self.tab_group.idClicked.connect(self.show_tab)
@@ -183,12 +185,16 @@ class RemotePage(QWidget):
         if i == 0:
             self.refresh_clients()
             self.load_config()
+            if self.log_fold.is_open():
+                self.load_log()
         elif i == 1:
             self.web_tab.load()
+        elif i == 2:
+            self.android_tab.load()
         elif i == 3:
             self.discord_tab.load()
-        elif i == len(TABS) - 1:
-            self.load_log()
+        elif i == 4:
+            self.account_tab.load()
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
@@ -203,22 +209,20 @@ class RemotePage(QWidget):
         v = QVBoxLayout(body)
         v.setContentsMargins(0, 0, 4, 0)
         v.setSpacing(14)
-        head = QHBoxLayout()
-        hv = QVBoxLayout()
-        hv.setSpacing(2)
-        hv.addWidget(_lb("つないでいるAI", "H2"))
-        hv.addWidget(_lb("MCSMをローカルMCPサーバーとして、AIアプリに追加します。PCの中だけで動き、外には公開しません。", "Muted"))
-        head.addLayout(hv, 1)
-        self.add_btn = QPushButton("+ AIアプリを追加")
+        self.add_btn = QPushButton("+ AIを追加")
         self.add_btn.setObjectName("Primary")
         self.add_btn.clicked.connect(self._add)
-        head.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignBottom)
-        v.addLayout(head)
+        clients = Fold("AIと連携", "ai/clients", default_open=True, right=self.add_btn)
+        note = "MCSMをローカルMCPサーバーとして、AIアプリに追加します。PCの中だけで動き、外には公開しません。"
+        clients.body.addWidget(_lb(note, "Muted"))
         self.cards_lay = QVBoxLayout()
         self.cards_lay.setSpacing(10)
-        v.addLayout(self.cards_lay)
-        v.addSpacing(6)
-        v.addWidget(_lb("AIにできること", "H2"))
+        clients.body.addLayout(self.cards_lay)
+        self.clients_empty = _lb("まだありません。[+ AIを追加] から足せます。", "Muted")
+        clients.body.addWidget(self.clients_empty)
+        v.addWidget(clients)
+        perms = Fold("設定", "ai/perms")
+        perms.body.addWidget(_lb("AIにできること", "H2"))
         self.perm_sw: dict[str, Switch] = {}
         rows = []
         for k, (name, _default) in PERMS.items():
@@ -226,7 +230,12 @@ class RemotePage(QWidget):
             s.toggled.connect(lambda on, key=k: self._set_perm(key, on))
             self.perm_sw[k] = s
             rows.append(SetRow(name, PERM_DESC.get(k, ""), s))
-        v.addWidget(SetPanel(rows))
+        perms.body.addWidget(SetPanel(rows))
+        v.addWidget(perms)
+        self.log_fold = Fold("操作ログ", "ai/log")
+        self.log_fold.body.addWidget(self._build_log())
+        self.log_fold.opened.connect(lambda on: on and self.load_log())
+        v.addWidget(self.log_fold)
         v.addStretch(1)
         sa.setWidget(body)
         return sa
@@ -283,10 +292,13 @@ class RemotePage(QWidget):
                 w.deleteLater()
         self.cards: dict[str, QFrame] = {}
         for c in mc.CLIENTS:
-            card = self._client_card(c, mc.is_added(c.key))
+            if not mc.is_added(c.key):  # 追加したものだけ並べる(追加は [+ AIを追加] から)
+                continue
+            card = self._client_card(c, True)
             self.cards[c.key] = card
             self.cards_lay.addWidget(card)
             card.show()
+        self.clients_empty.setVisible(not self.cards)
 
     def _add(self) -> None:
         added = {c.key for c in mc.CLIENTS if mc.is_added(c.key)}
@@ -369,7 +381,7 @@ class RemotePage(QWidget):
     def _set_perm(self, key: str, on: bool) -> None:
         self.ctl.call("POST", "/ai/config", {"perms": {key: on}}, on=self.set_config)
 
-    # ================= 記録 =================
+    # ================= 操作ログ =================
     COLS = ("日時", "アプリ", "操作", "サーバー", "内容", "結果")
 
     def _build_log(self) -> QWidget:
@@ -377,13 +389,7 @@ class RemotePage(QWidget):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(10)
-        head = QHBoxLayout()
-        hv = QVBoxLayout()
-        hv.setSpacing(2)
-        hv.addWidget(_lb("AIの操作の記録", "H2"))
-        hv.addWidget(_lb("AIがいつ・どのアプリから・何をしたかの一覧です(新しい順)。断った操作も残ります。", "Muted"))
-        head.addLayout(hv, 1)
-        v.addLayout(head)
+        v.addWidget(_lb("AIがいつ・どのアプリから・何をしたかの一覧です(新しい順)。断った操作も残ります。", "Muted"))
         self.log_table = QTableWidget(0, len(self.COLS))
         self.log_table.setHorizontalHeaderLabels(self.COLS)
         self.log_table.verticalHeader().hide()
@@ -395,11 +401,10 @@ class RemotePage(QWidget):
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.log_table.verticalHeader().setDefaultSectionSize(36)
+        self.log_table.setMinimumHeight(360)
         v.addWidget(self.log_table, 1)
         self.log_empty = _lb("まだ記録はありません。", "Muted")
         v.addWidget(self.log_empty)
-        self.log_pad = QWidget()
-        v.addWidget(self.log_pad, 1)
         self.log_items: list[dict] = []
         self._set_log([])
         return w
@@ -430,7 +435,6 @@ class RemotePage(QWidget):
             t.setItem(r, 5, res)
         t.setVisible(bool(items))
         self.log_empty.setVisible(not items)
-        self.log_pad.setVisible(not items)
 
 
 def reveal(path) -> None:

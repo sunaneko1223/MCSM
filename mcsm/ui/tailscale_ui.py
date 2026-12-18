@@ -71,7 +71,7 @@ class TailscaleSection(_Base):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(12)
-        v.addWidget(_lb("Tailscale でつなぐ", "H2"))
+        self.on_state = None  # (Tailscale の中から, Funnel) が分かったら呼ぶ
         v.addWidget(_lb("ポートを開けられないときに。Tailscale は無料で使える外部サービスです(アカウントが要ります)。", "Muted"))
         self._status_bar(v)
         self.sw_tail = Switch()
@@ -114,6 +114,8 @@ class TailscaleSection(_Base):
         self.row_tail.setVisible(bool(d.get("fw_supported", True)))
         _set(self.sw_tail, bool(d.get("allowed")))
         _set(self.sw_funnel, bool(d.get("funnel")))
+        if self.on_state:
+            self.on_state(bool(d.get("allowed")), bool(d.get("funnel")))
         msg = d.get("error") or ""
         self.note.setText(msg)
         self.note.setVisible(bool(msg))

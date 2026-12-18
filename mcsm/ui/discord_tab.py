@@ -2,14 +2,14 @@
 
 - つなぎ方: Bot / Webhook だけ
 - サーバーごとのチャンネル(通知・チャット・コンソール)と通知する内容
-- 操作できる人: Discord のロール / Web版のアカウントとつなぐ(/mcsm link のコード)
+- 操作できる人: Discord のメンバー・ロール(アカウントとつなぐのはアカウントタブ)
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from .app_settings import SetPanel, SetRow, _lb
-from .widgets import Switch
+from .widgets import Fold, Switch
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -40,8 +40,9 @@ HOWTO = (
     "1. Discord の開発者ページ(下のボタン)で「New Application」→ 名前を付けて作る\n"
     "2. 左の「Bot」→「Reset Token」でトークンを作り、コピーする\n"
     "3. 同じページの「Message Content Intent」をオンにする(チャットとコンソールのチャンネルに要ります)\n"
-    "4. MCSM にトークンを貼って「保存して確かめる」\n"
-    "5. 「Bot を Discord サーバーに招待」で、使う Discord サーバーに入れる\n"
+    "4. 同じページの「Server Members Intent」もオンにする(操作できる人を一覧から選ぶのに要ります。オフでも ID を貼れば足せます)\n"
+    "5. MCSM にトークンを貼って「保存して確かめる」\n"
+    "6. 「Bot を Discord サーバーに招待」で、使う Discord サーバーに入れる\n"
     "トークンはパスワードと同じです。人に見せないでください。"
 )
 STATE_TEXT = {"off": "止まっています", "connecting": "つないでいます…", "ready": "つながっています", "error": "つながっていません"}
@@ -54,57 +55,68 @@ def _btn(text: str, obj: str | None = None) -> QPushButton:
     return b
 
 
-class EventsDialog(QDialog):
-    def __init__(self, parent: QWidget, server: str, events: dict, chosen: list[str]) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("通知する内容")
-        v = QVBoxLayout(self)
-        v.setContentsMargins(24, 20, 24, 18)
-        v.addWidget(_lb(f"{server} の通知する内容", "H2"))
-        self.boxes: dict[str, QCheckBox] = {}
-        for k, label in events.items():
-            cb = QCheckBox(label)
-            cb.setChecked(k in chosen)
-            self.boxes[k] = cb
-            v.addWidget(cb)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        c = _btn("キャンセル")
-        c.clicked.connect(self.reject)
-        ok = _btn("保存", "Primary")
-        ok.clicked.connect(self.accept)
-        row.addWidget(c)
-        row.addWidget(ok)
-        v.addLayout(row)
+def _plain(text: str, obj: str | None = None) -> QLabel:
+    """Discord の名前など、人が決めた文を出すラベル。HTML として読ませない。"""
+    lb = _lb(text, obj)
+    lb.setTextFormat(Qt.TextFormat.PlainText)
+    return lb
 
-    def value(self) -> list[str]:
-        return [k for k, cb in self.boxes.items() if cb.isChecked()]
+
+def _clear(lay) -> None:
+    while lay.count():
+        it = lay.takeAt(0)
+        w = it.widget()
+        if w is not None:
+            w.deleteLater()
+        elif it.layout() is not None:
+            _clear(it.layout())
+
+
+def valid_user_id(text: str) -> bool:
+    """Discord のユーザー ID(数字 17〜20 桁)。"""
+    return text.isascii() and text.isdigit() and 17 <= len(text) <= 20
 
 
 class RoleDialog(QDialog):
-    """Discord のロールと、そのロールの人ができること・対象のサーバー。"""
+    """Discord のロール・メンバーと、その人ができること・対象のサーバー。
+    メンバーの一覧が取れないときは、ユーザー ID を貼ってもらう。"""
 
-    def __init__(self, parent: QWidget, roles: list[dict], servers: list[str], cur: dict | None = None) -> None:
+    def __init__(
+        self, parent: QWidget, choices: list[dict], servers: list[str], cur: dict | None = None, member: bool = False, note: str = ""
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("ロール")
+        self.setWindowTitle("メンバー" if member else "ロール")
         self.setMinimumWidth(480)
+        self.member = member
         cur = cur or {"view": True, "power": False, "cmd": False, "servers": "*"}
+        at = "" if member else "@"
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 20, 24, 18)
         v.setSpacing(10)
-        v.addWidget(_lb("Discord のロール", "H2"))
+        v.addWidget(_lb("Discord のメンバー" if member else "Discord のロール", "H2"))
         self.combo = QComboBox()
-        self.roles = roles
-        for r in roles:
-            self.combo.addItem(f"@{r['name']}({r['guild']})", r["id"])
+        self.choices = choices
+        for r in choices:
+            self.combo.addItem(f"{at}{r['name']}({r['guild']})" if r.get("guild") else f"{at}{r['name']}", r["id"])
+        self.paste: QLineEdit | None = None
         if cur.get("id"):
             i = self.combo.findData(cur["id"])
             if i < 0:
-                self.combo.addItem(f"@{cur.get('name', cur['id'])}", cur["id"])
+                self.combo.addItem(f"{at}{cur.get('name') or cur['id']}", cur["id"])
                 i = self.combo.count() - 1
             self.combo.setCurrentIndex(i)
             self.combo.setEnabled(False)
-        v.addWidget(self.combo)
+            v.addWidget(self.combo)
+        elif member and not choices:
+            v.addWidget(_lb(note or "一覧から足せる人がいません。ユーザー ID を貼ってください。", "Muted"))
+            self.paste = QLineEdit()
+            self.paste.setPlaceholderText("ユーザー ID(開発者モードで名前を右クリック →「ユーザー ID をコピー」)")
+            self.paste_name = QLineEdit()
+            self.paste_name.setPlaceholderText("呼び名(なくてもかまいません)")
+            v.addWidget(self.paste)
+            v.addWidget(self.paste_name)
+        else:
+            v.addWidget(self.combo)
         v.addWidget(_lb("できること", "Muted"))
         self.view = QCheckBox("見る(状況・プレイヤー)")
         self.power = QCheckBox("起動・停止・再起動")
@@ -131,29 +143,43 @@ class RoleDialog(QDialog):
             hb.addWidget(cb)
         hb.addStretch(1)
         v.addLayout(hb)
+        self.msg = _lb("", "Muted")
+        v.addWidget(self.msg)
         row = QHBoxLayout()
         row.addStretch(1)
         c = _btn("キャンセル")
         c.clicked.connect(self.reject)
         ok = _btn("保存", "Primary")
-        ok.clicked.connect(self.accept)
-        ok.setEnabled(self.combo.count() > 0)
+        ok.clicked.connect(self._ok)
+        ok.setEnabled(self.paste is not None or self.combo.count() > 0)
         row.addWidget(c)
         row.addWidget(ok)
         v.addLayout(row)
 
+    def _ok(self) -> None:
+        if self.paste is not None and not valid_user_id(self.paste.text().strip()):
+            self.msg.setText("ユーザー ID は数字だけ(17〜20 桁)です")
+            return
+        self.accept()
+
     def value(self) -> dict:
-        rid = self.combo.currentData()
-        r = next((x for x in self.roles if x["id"] == rid), {"name": self.combo.currentText().lstrip("@"), "guild": ""})
-        return {
+        if self.paste is not None:
+            rid = self.paste.text().strip()
+            r = {"name": self.paste_name.text().strip()[:64] or rid, "guild": ""}
+        else:
+            rid = self.combo.currentData()
+            r = next((x for x in self.choices if x["id"] == rid), {"name": self.combo.currentText().lstrip("@"), "guild": ""})
+        out = {
             "id": rid,
             "name": r["name"],
-            "guild": r.get("guild", ""),
             "view": self.view.isChecked() or self.power.isChecked() or self.cmd.isChecked(),
             "power": self.power.isChecked(),
             "cmd": self.cmd.isChecked(),
             "servers": "*" if self.all.isChecked() else [s for s, cb in self.boxes.items() if cb.isChecked()],
         }
+        if not self.member:
+            out["guild"] = r.get("guild", "")
+        return out
 
 
 class DiscordTab(QScrollArea):
@@ -162,14 +188,22 @@ class DiscordTab(QScrollArea):
         self.ctl = ctl
         self.info: dict = {}
         self.catalog: dict = {"channels": [], "roles": []}
-        self.accounts: list[dict] = []
+        self.guild: dict = {"members": []}
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         body = QWidget()
         v = QVBoxLayout(body)
         v.setContentsMargins(0, 0, 4, 0)
         v.setSpacing(14)
+        v.addWidget(self._basic_fold())
+        v.addWidget(self._bot_fold())
+        v.addWidget(self._server_fold())
+        v.addWidget(self._who_fold())
+        v.addStretch(1)
+        self.setWidget(body)
 
+    # ---------------- 枠 ----------------
+    def _basic_fold(self) -> Fold:
         self.enabled = Switch()
         self.enabled.toggled.connect(lambda on: self._put({"enabled": on}))
         seg = QWidget()
@@ -186,7 +220,8 @@ class DiscordTab(QScrollArea):
             self.mode_btn[key] = b
             sh.addWidget(b)
         self.state_row = SetRow("状態", "", QWidget())
-        v.addWidget(
+        f = Fold("1. 基本設定", "discord/basic", default_open=True)
+        f.body.addWidget(
             SetPanel(
                 [
                     SetRow("Discord 連携を使う", "サーバーの通知・チャット・操作を Discord のチャンネルでできます。", self.enabled),
@@ -195,21 +230,14 @@ class DiscordTab(QScrollArea):
                 ]
             )
         )
-        self.mode_desc = self.panel_desc(v)
+        self.mode_desc = _lb("", "Muted")
+        f.body.addWidget(self.mode_desc)
+        return f
 
-        # Bot のトークン
-        self.bot_box = QFrame()
-        self.bot_box.setObjectName("ClientCard")
-        bv = QVBoxLayout(self.bot_box)
-        bv.setContentsMargins(16, 14, 16, 14)
-        bv.setSpacing(10)
-        top = QHBoxLayout()
-        top.addWidget(_lb("Bot", "RowTitle"))
-        top.addStretch(1)
+    def _bot_fold(self) -> Fold:
         howto = _btn("Bot の作り方")
         howto.clicked.connect(self._howto)
-        top.addWidget(howto)
-        bv.addLayout(top)
+        self.bot_fold = Fold("2. Bot", "discord/bot", default_open=True, right=howto)
         tr = QHBoxLayout()
         self.token = QLineEdit()
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
@@ -221,101 +249,81 @@ class DiscordTab(QScrollArea):
         self.invite = _btn("Bot を Discord サーバーに招待", "Primary")
         self.invite.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.info.get("invite_url", ""))))
         tr.addWidget(self.invite)
-        bv.addLayout(tr)
-        v.addWidget(self.bot_box)
+        self.bot_fold.body.addLayout(tr)
+        return self.bot_fold
 
-        # サーバーごとのチャンネル
-        hd = QHBoxLayout()
-        hd.addWidget(_lb("サーバーごとのチャンネル", "H2"))
-        hd.addStretch(1)
-        reload_btn = self.reload_btn = _btn("チャンネルを読み直す")
-        reload_btn.clicked.connect(self._load_catalog)
-        hd.addWidget(reload_btn)
-        v.addLayout(hd)
+    def _server_fold(self) -> Fold:
+        self.reload_btn = _btn("チャンネルを読み直す")
+        self.reload_btn.clicked.connect(self._load_catalog)
+        self.srv_fold = Fold("3. サーバーごとの設定", "discord/servers", default_open=True, right=self.reload_btn)
         self.ch_desc = _lb("", "Muted")
-        v.addWidget(self.ch_desc)
-        self.ch_box = QWidget()
-        self.ch_grid = QGridLayout(self.ch_box)
-        self.ch_grid.setContentsMargins(0, 0, 0, 0)
-        self.ch_grid.setHorizontalSpacing(10)
-        self.ch_grid.setVerticalSpacing(8)
-        v.addWidget(self.ch_box)
+        self.srv_fold.body.addWidget(self.ch_desc)
+        self.srv_lay = QVBoxLayout()
+        self.srv_lay.setSpacing(10)
+        self.srv_fold.body.addLayout(self.srv_lay)
+        return self.srv_fold
 
-        # 操作できる人
-        self.who_box = QWidget()
-        wv = QVBoxLayout(self.who_box)
-        wv.setContentsMargins(0, 0, 0, 0)
-        wv.setSpacing(10)
-        wv.addWidget(_lb("Discord から操作できる人", "H2"))
-        wv.addWidget(
+    def _who_fold(self) -> Fold:
+        self.who_fold = Fold("4. Discord で操作できる人", "discord/who", default_open=True)
+        b = self.who_fold.body
+        b.addWidget(
             _lb(
-                "ロールで決めるか、Web版のアカウントとつないで同じ役割を使います。両方に当てはまるときは、強いほうの権限になります。",
+                "メンバーかロールで決めます。両方に当てはまるときは、強いほうの権限になります。"
+                "MCSM のアカウントとつなぐ設定は「アカウント」タブにあります。",
                 "Muted",
             )
         )
-        rh = QHBoxLayout()
-        rh.addWidget(_lb("ロールで決める", "RowTitle"))
-        rh.addStretch(1)
-        add_role = _btn("+ ロールを足す")
-        add_role.clicked.connect(lambda: self._edit_role(None))
-        rh.addWidget(add_role)
-        wv.addLayout(rh)
+        self.member_lay = QVBoxLayout()
         self.role_lay = QVBoxLayout()
-        self.role_lay.setSpacing(6)
-        wv.addLayout(self.role_lay)
-        wv.addSpacing(6)
-        wv.addWidget(_lb("Web版のアカウントとつなぐ", "RowTitle"))
-        wv.addWidget(
-            _lb(
-                "Discord で /mcsm link → 出てきたコードと、つなぐアカウントを選んで「つなぐ」。そのアカウントの役割で操作できます。",
-                "Muted",
-            )
-        )
-        self.link_lay = QVBoxLayout()
-        self.link_lay.setSpacing(6)
-        wv.addLayout(self.link_lay)
-        lr = QHBoxLayout()
-        self.code = QLineEdit()
-        self.code.setPlaceholderText("つなぐコード(例: 7K2-Q9M)")
-        self.code.setMaximumWidth(220)
-        lr.addWidget(self.code)
-        self.acc_combo = QComboBox()
-        self.acc_combo.setMinimumWidth(200)
-        lr.addWidget(self.acc_combo)
-        link_btn = _btn("つなぐ")
-        link_btn.clicked.connect(self._link)
-        lr.addWidget(link_btn)
-        lr.addStretch(1)
-        wv.addLayout(lr)
-        v.addWidget(self.who_box)
-        v.addStretch(1)
-        self.setWidget(body)
-
-    @staticmethod
-    def panel_desc(v: QVBoxLayout) -> QLabel:
-        lb = _lb("", "Muted")
-        v.addWidget(lb)
-        return lb
+        for title, btn_text, fn, lay in (
+            ("メンバー", "+ メンバーを追加", self._add_member, self.member_lay),
+            ("ロール", "+ ロールを足す", lambda: self._edit_perm("roles", None), self.role_lay),
+        ):
+            h = QHBoxLayout()
+            h.addWidget(_lb(title, "RowTitle"))
+            h.addStretch(1)
+            add = _btn(btn_text)
+            add.clicked.connect(fn)
+            h.addWidget(add)
+            b.addLayout(h)
+            lay.setSpacing(6)
+            b.addLayout(lay)
+        return self.who_fold
 
     # ---------------- 読み込み ----------------
     def load(self) -> None:
         self.ctl.call("GET", "/discord", on=self._got, on_err=lambda _e: None)
-        self.ctl.call("GET", "/web/overview", on=self._got_accounts, on_err=lambda _e: None)
 
     def _load_catalog(self) -> None:
         self.ctl.call("GET", "/discord/catalog", on=self._got_catalog, on_err=lambda _e: None)
 
     def _got_catalog(self, d: dict) -> None:
         self.catalog = d
-        self._render_channels()
+        self._render_servers()
 
-    def _got_accounts(self, d: dict) -> None:
-        self.accounts = d.get("accounts", [])
-        self.acc_combo.clear()
-        for a in self.accounts:
-            self.acc_combo.addItem(f"{a['name']}({a['role_label']})", a["id"])
-        if not self.accounts:
-            self.acc_combo.addItem("(Web版のアカウントがありません)", "")
+    def _state_text(self, d: dict) -> str:
+        if not d.get("enabled"):
+            return "オフ"
+        bot = d.get("mode") == "bot"
+        st = d.get("status", {})
+        if st.get("state") == "ready":
+            if not bot:
+                txt = "✅ 使えます(Webhook の URL を貼ったサーバーに送ります)"
+            else:
+                txt = f"✅ つながっています({st.get('bot', '')})" + (
+                    f" ・ 参加している Discord サーバー: {', '.join(st['guilds'])}"
+                    if st.get("guilds")
+                    else " ・ まだどの Discord サーバーにも入っていません"
+                )
+        elif st.get("state") == "connecting":
+            txt = "つないでいます…"
+        else:
+            txt = "❌ " + STATE_TEXT.get(st.get("state", "off"), "")
+        if st.get("error"):
+            txt += f": {st['error']}"
+        if st.get("warning"):
+            txt += f"。{st['warning']}"
+        return txt
 
     def _got(self, d: dict) -> None:
         first = not self.info
@@ -331,37 +339,23 @@ class DiscordTab(QScrollArea):
             if bot
             else "Webhook だけ: 通知と、マイクラ → Discord のチャットだけ送れます。Discord からの操作・コンソールは使えません。"
         )
-        st = d.get("status", {})
-        txt = STATE_TEXT.get(st.get("state", "off"), "")
-        if st.get("state") == "ready" and bot:
-            txt += f": {st.get('bot', '')}" + (
-                f" ・ 参加している Discord サーバー: {', '.join(st['guilds'])}"
-                if st.get("guilds")
-                else " ・ まだどの Discord サーバーにも入っていません"
-            )
-        if not bot and st.get("state") == "ready":
-            txt = "使えます(Webhook の URL を貼ったサーバーに送ります)"
-        if st.get("error"):
-            txt += f": {st['error']}"
-        if st.get("warning"):
-            txt += f"。{st['warning']}"
-        if not d.get("enabled"):
-            txt = "オフ"
-        self.state_row.desc.setText(txt)
+        self.state_row.desc.setTextFormat(Qt.TextFormat.PlainText)
+        self.state_row.desc.setText(self._state_text(d))
         self.state_row.desc.setVisible(True)
-        self.bot_box.setVisible(bot)
         self.token.setPlaceholderText(
             f"保存済み({d['token_hint']})。替えるときは新しいトークンを貼る" if d.get("has_token") else "Bot のトークンを貼る"
         )
         self.invite.setEnabled(bool(d.get("invite_url")))
-        self.who_box.setVisible(bot)
+        self.bot_fold.setVisible(bot)
+        self.who_fold.setVisible(bot)
+        # Webhook のときは「2. Bot」がないので、見えている枠だけで番号を振り直す
+        self.srv_fold.set_title(f"{3 if bot else 2}. サーバーごとの設定")
         self.reload_btn.setVisible(bot)
-        self._render_roles()
-        self._render_links()
+        self._render_who()
         if bot and (first or not self.catalog.get("channels")):
             self._load_catalog()
-        self._render_channels()
-        if st.get("state") == "connecting":  # つながるまで見に行く
+        self._render_servers()
+        if d.get("status", {}).get("state") == "connecting":  # つながるまで見に行く
             from PySide6.QtCore import QTimer
 
             QTimer.singleShot(1500, self.load)
@@ -373,13 +367,10 @@ class DiscordTab(QScrollArea):
             if ok_msg:
                 self.ctl.toast(ok_msg)
 
-        self.ctl.call(
-            "PUT",
-            "/discord",
-            body,
-            on=done,
-            on_err=lambda e: (QMessageBox.warning(self, "Discord 連携", getattr(e, "message", str(e))), self.load()),
-        )
+        self.ctl.call("PUT", "/discord", body, on=done, on_err=lambda e: (self._warn(e), self.load()))
+
+    def _warn(self, e) -> None:
+        QMessageBox.warning(self, "Discord 連携", getattr(e, "message", str(e)))
 
     def _howto(self) -> None:
         box = QMessageBox(self)
@@ -398,7 +389,7 @@ class DiscordTab(QScrollArea):
         self.token.clear()
         self._put({"token": t, "enabled": True}, "トークンを保存しました。次は「Bot を Discord サーバーに招待」です")
 
-    # ---- チャンネル ----
+    # ---- サーバーごと ----
     def _channel_combo(self, cur: str) -> QComboBox:
         cb = QComboBox()
         cb.addItem("なし", "")
@@ -412,84 +403,86 @@ class DiscordTab(QScrollArea):
             cb.setCurrentIndex(i)
         return cb
 
-    def _render_channels(self) -> None:
-        while self.ch_grid.count():
-            it = self.ch_grid.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
+    def _render_servers(self) -> None:
+        _clear(self.srv_lay)
         d = self.info
         bot = d.get("mode") == "bot"
-        heads = (
-            ["サーバー", "通知", "チャット", "コンソール", "通知する内容", ""]
-            if bot
-            else ["サーバー", "通知の Webhook URL", "チャットの Webhook URL", "通知する内容", ""]
-        )
-        for c, h in enumerate(heads):
-            self.ch_grid.addWidget(_lb(h, "Muted"), 0, c)
         if bot and not self.catalog.get("channels"):
             self.ch_desc.setText("Bot がつながって Discord サーバーに入ると、チャンネルを選べます。")
         elif bot:
             self.ch_desc.setText("使わないところは「なし」のまま。")
         else:
             self.ch_desc.setText("Discord のチャンネルの設定 › 連携サービス › ウェブフック で作った URL を貼ります。")
-        events = d.get("events", {})
-        kinds = d.get("kinds", {})
-        any_bds = False
-        for r, (name, s) in enumerate(d.get("servers", {}).items(), start=1):
-            bds = kinds.get(name) == "bds"
-            any_bds = any_bds or bds
-            self.ch_grid.addWidget(_lb(f"{name}\n(統合版)" if bds else name, "RowTitle"), r, 0)
-            col = 1
+        servers = d.get("servers", {})
+        if not servers:
+            self.srv_lay.addWidget(_lb("まだサーバーがありません。", "Muted"))
+        for name, s in servers.items():
+            self.srv_lay.addWidget(self._server_card(name, s, bot, d.get("kinds", {}).get(name) == "bds"))
+
+    def _server_card(self, name: str, s: dict, bot: bool, bds: bool) -> QFrame:
+        f = QFrame()
+        f.setObjectName("ClientCard")
+        v = QVBoxLayout(f)
+        v.setContentsMargins(16, 12, 16, 12)
+        v.setSpacing(8)
+        top = QHBoxLayout()
+        top.addWidget(_plain(f"{name}(統合版)" if bds else name, "RowTitle"))
+        top.addStretch(1)
+        test = _btn("テスト")
+        ready = self.info.get("enabled") and self.info.get("status", {}).get("state") == "ready"
+        test.setEnabled(bool(ready))
+        test.setToolTip("通知のチャンネルにテストの通知を送ります" if ready else "Discord につながってから押せます")
+        test.clicked.connect(
+            lambda _c=False, n=name: self.ctl.call(
+                "POST", "/discord/test", {"server": n}, on=lambda _d: self.ctl.toast("テストの通知を送りました"), on_err=self._warn
+            )
+        )
+        top.addWidget(test)
+        v.addLayout(top)
+        g = QGridLayout()
+        g.setHorizontalSpacing(12)
+        rows = (("notify", "通知"), ("chat", "チャット"), ("console", "コンソール")) if bot else (
+            ("notify_hook", "通知の Webhook URL"),
+            ("chat_hook", "チャットの Webhook URL"),
+        )
+        for r, (key, label) in enumerate(rows):
+            g.addWidget(_lb(label, "Muted"), r, 0)
             if bot:
-                for key in ("notify", "chat", "console"):
-                    cb = self._channel_combo(s.get(key, ""))
-                    if bds and key == "chat":
-                        cb.setToolTip("統合版はチャットをログに出さないので、Discord → マイクラ の一方向だけです")
-                    cb.currentIndexChanged.connect(lambda _i, n=name, k=key, w=cb: self._set_server(n, {k: w.currentData()}))
-                    self.ch_grid.addWidget(cb, r, col)
-                    col += 1
+                w = self._channel_combo(s.get(key, ""))
+                w.currentIndexChanged.connect(lambda _i, n=name, k=key, x=w: self._set_server(n, {k: x.currentData()}))
             else:
-                for key in ("notify_hook", "chat_hook"):
-                    le = QLineEdit(s.get(key, ""))
-                    le.setPlaceholderText("https://discord.com/api/webhooks/…")
-                    if bds and key == "chat_hook":
-                        le.setPlaceholderText("統合版では使えません")
-                        le.setEnabled(bool(le.text()))
-                    le.editingFinished.connect(lambda n=name, k=key, w=le: self._set_server(n, {k: w.text().strip()}))
-                    self.ch_grid.addWidget(le, r, col)
-                    col += 1
-            labels = [events.get(e, e) for e in s.get("events", [])]
-            ev = _btn("・".join(labels) or "なし")
-            ev.clicked.connect(lambda _c=False, n=name: self._edit_events(n))
-            self.ch_grid.addWidget(ev, r, col)
-            test = _btn("テスト")
-            test.setToolTip("通知のチャンネルにテストの通知を送ります")
-            test.clicked.connect(
-                lambda _c=False, n=name: self.ctl.call(
-                    "POST",
-                    "/discord/test",
-                    {"server": n},
-                    on=lambda _d: self.ctl.toast("テストの通知を送りました"),
-                    on_err=self._warn,
-                )
-            )
-            self.ch_grid.addWidget(test, r, col + 1)
-        self._bds_note(any_bds, bot)
-
-    def _warn(self, e) -> None:
-        QMessageBox.warning(self, "Discord 連携", getattr(e, "message", str(e)))
-
-    def _bds_note(self, any_bds: bool, bot: bool) -> None:
-        if any_bds:
-            self.ch_desc.setText(
-                self.ch_desc.text()
-                + (
-                    "\n統合版(BDS)はチャットをログに出さないので、マイクラ → Discord のチャットは届きません"
-                    "(Discord → マイクラ はできます)。"
+                w = QLineEdit(s.get(key, ""))
+                w.setPlaceholderText("https://discord.com/api/webhooks/…")
+                if bds and key == "chat_hook":
+                    w.setPlaceholderText("統合版では使えません")
+                    w.setEnabled(bool(w.text()))
+                w.editingFinished.connect(lambda n=name, k=key, x=w: self._set_server(n, {k: x.text().strip()}))
+            g.addWidget(w, r, 1)
+        g.setColumnStretch(1, 1)
+        v.addLayout(g)
+        v.addWidget(_lb("通知する内容", "Muted"))
+        ev = QGridLayout()
+        ev.setContentsMargins(0, 0, 0, 0)
+        boxes: dict[str, QCheckBox] = {}
+        chosen = set(s.get("events", []))
+        for i, (k, label) in enumerate(self.info.get("events", {}).items()):
+            cb = QCheckBox(label)
+            cb.setChecked(k in chosen)
+            boxes[k] = cb
+            ev.addWidget(cb, i // 4, i % 4)
+        for cb in boxes.values():
+            cb.toggled.connect(lambda _on, n=name: self._set_server(n, {"events": [k for k, x in boxes.items() if x.isChecked()]}))
+        v.addLayout(ev)
+        if bds:
+            v.addWidget(
+                _lb(
+                    "統合版(BDS)はチャットをログに出さないので、マイクラ → Discord のチャットは届きません(Discord → マイクラ はできます)。"
                     if bot
-                    else "\n統合版(BDS)はチャットをログに出さないので、チャットは使えません(通知は使えます)。"
+                    else "統合版(BDS)はチャットをログに出さないので、チャットは使えません(通知は使えます)。",
+                    "Muted",
                 )
             )
+        return f
 
     def _set_server(self, name: str, change: dict) -> None:
         cur = dict(self.info.get("servers", {}).get(name, {}))
@@ -498,95 +491,57 @@ class DiscordTab(QScrollArea):
         cur.update(change)
         self._put({"servers": {name: cur}})
 
-    def _edit_events(self, name: str) -> None:
-        cur = self.info.get("servers", {}).get(name, {}).get("events", [])
-        dlg = EventsDialog(self, name, self.info.get("events", {}), cur)
-        if dlg.exec():
-            self._set_server(name, {"events": dlg.value()})
+    # ---- 操作できる人 ----
+    def _render_who(self) -> None:
+        for kind, lay in (("members", self.member_lay), ("roles", self.role_lay)):
+            _clear(lay)
+            items = self.info.get(kind, [])
+            if not items:
+                lay.addWidget(_lb("まだありません。", "Muted"))
+            for i, r in enumerate(items):
+                lay.addWidget(self._perm_card(kind, i, r))
 
-    # ---- ロール ----
-    def _render_roles(self) -> None:
-        while self.role_lay.count():
-            it = self.role_lay.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-        roles = self.info.get("roles", [])
-        if not roles:
-            self.role_lay.addWidget(_lb("まだありません。", "Muted"))
-        for i, r in enumerate(roles):
-            f = QFrame()
-            f.setObjectName("ClientCard")
-            h = QHBoxLayout(f)
-            h.setContentsMargins(14, 8, 14, 8)
-            name = QLabel(f"@{r['name']}")
-            name.setObjectName("RowTitle")
-            h.addWidget(name)
-            can = [t for k, t in (("view", "見る"), ("power", "起動・停止"), ("cmd", "コマンド")) if r.get(k)]
-            sv = "すべてのサーバー" if r["servers"] == "*" else ("、".join(r["servers"]) or "サーバーなし")
-            h.addWidget(_lb(f"{'・'.join(can) or 'なし'} ・ {sv}", "Muted"), 1)
-            ed = _btn("変える")
-            ed.clicked.connect(lambda _c=False, idx=i: self._edit_role(idx))
-            h.addWidget(ed)
-            rm = _btn("外す")
-            rm.clicked.connect(lambda _c=False, idx=i: self._save_roles([x for j, x in enumerate(self.info["roles"]) if j != idx]))
-            h.addWidget(rm)
-            self.role_lay.addWidget(f)
+    def _perm_card(self, kind: str, i: int, r: dict) -> QFrame:
+        f = QFrame()
+        f.setObjectName("ClientCard")
+        h = QHBoxLayout(f)
+        h.setContentsMargins(14, 8, 14, 8)
+        h.addWidget(_plain(("@" if kind == "roles" else "") + r["name"], "RowTitle"))
+        can = [t for k, t in (("view", "見る"), ("power", "起動・停止"), ("cmd", "コマンド")) if r.get(k)]
+        sv = "すべてのサーバー" if r["servers"] == "*" else ("、".join(r["servers"]) or "サーバーなし")
+        h.addWidget(_plain(f"{'・'.join(can) or 'なし'} ・ {sv}", "Muted"), 1)
+        ed = _btn("変える")
+        ed.clicked.connect(lambda _c=False: self._edit_perm(kind, i))
+        h.addWidget(ed)
+        rm = _btn("外す")
+        rm.clicked.connect(lambda _c=False: self._put({kind: [x for j, x in enumerate(self.info[kind]) if j != i]}))
+        h.addWidget(rm)
+        return f
 
-    def _edit_role(self, idx: int | None) -> None:
-        roles = list(self.info.get("roles", []))
-        cur = roles[idx] if idx is not None else None
-        have = {r["id"] for r in roles}
-        pick = [r for r in self.catalog.get("roles", []) if r["id"] not in have or (cur and r["id"] == cur["id"])]
-        if cur is None and not pick:
+    def _add_member(self) -> None:
+        def got(d: dict) -> None:
+            self.guild = d
+            self._edit_perm("members", None)
+
+        self.ctl.call("GET", "/discord/guild-members", on=got, on_err=self._warn)
+
+    def _edit_perm(self, kind: str, idx: int | None) -> None:
+        items = list(self.info.get(kind, []))
+        cur = items[idx] if idx is not None else None
+        have = {r["id"] for r in items}
+        member = kind == "members"
+        source = self.guild.get("members", []) if member else self.catalog.get("roles", [])
+        pick = [r for r in source if r["id"] not in have or (cur and r["id"] == cur["id"])]
+        if not member and cur is None and not pick:
             QMessageBox.information(
                 self, "ロール", "選べるロールがありません。Bot を Discord サーバーに入れてから「チャンネルを読み直す」を押してください。"
             )
             return
-        dlg = RoleDialog(self, pick, list(self.info.get("servers", {})), cur)
+        dlg = RoleDialog(self, pick, list(self.info.get("servers", {})), cur, member=member, note=self.guild.get("error", ""))
         if dlg.exec():
             val = dlg.value()
             if idx is None:
-                roles.append(val)
+                items = [x for x in items if x["id"] != val["id"]] + [val]
             else:
-                roles[idx] = val
-            self._save_roles(roles)
-
-    def _save_roles(self, roles: list[dict]) -> None:
-        self._put({"roles": roles})
-
-    # ---- アカウントとつなぐ ----
-    def _render_links(self) -> None:
-        while self.link_lay.count():
-            it = self.link_lay.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-        for x in self.info.get("links", []):
-            f = QFrame()
-            f.setObjectName("ClientCard")
-            h = QHBoxLayout(f)
-            h.setContentsMargins(14, 8, 14, 8)
-            t = QLabel(f"{x['discord_name']}  →  MCSM: {x['account_name']}")
-            t.setObjectName("RowTitle")
-            h.addWidget(t, 1)
-            rm = _btn("外す")
-            rm.clicked.connect(lambda _c=False, i=x["discord_id"]: self.ctl.call("DELETE", f"/discord/links/{i}", on=self._got))
-            h.addWidget(rm)
-            self.link_lay.addWidget(f)
-
-    def _link(self) -> None:
-        code, acc = self.code.text().strip(), self.acc_combo.currentData()
-        if not code or not acc:
-            return
-
-        def done(x: dict) -> None:
-            self.code.clear()
-            self.ctl.toast(f"{x['discord_name']} を {x['account_name']} とつなぎました")
-            self.load()
-
-        self.ctl.call(
-            "POST",
-            "/discord/links",
-            {"code": code, "account": acc},
-            on=done,
-            on_err=lambda e: QMessageBox.warning(self, "Discord 連携", getattr(e, "message", str(e))),
-        )
+                items[idx] = val
+            self._put({kind: items})

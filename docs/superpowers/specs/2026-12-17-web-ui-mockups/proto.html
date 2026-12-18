@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCSM 全体モックアップ (A+B)</title>
+<style>
+:root{--bg:#0f1115;--panel:#15181e;--card:#1b1f27;--inset:#13161c;--line:#262b35;--border:#3a4150;--text:#e6e8ec;--muted:#aab3c2;--accent:#34d399;--warn:#fbbf24;--danger:#f87171;--mcsm:#60a5fa;--chrome:#2a2e36}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#3a4150 transparent}
+body{margin:0;background:#0b0d10;color:var(--text);font:14px/1.6 "Noto Sans JP","Yu Gothic UI",sans-serif}
+a{color:var(--mcsm);cursor:pointer;text-decoration:none}
+button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 14px;cursor:pointer}
+button.pri{background:var(--accent);color:#06281c;border-color:var(--accent);font-weight:700}
+button.dan{color:var(--danger);border-color:#5a2b2b}
+button.w{width:100%;padding:10px}
+input,select{font:inherit;color:var(--text);background:var(--inset);border:1px solid var(--border);border-radius:8px;padding:9px 12px;width:100%}
+.muted{color:var(--muted)}.small{font-size:12px}.center{text-align:center}.grow{flex:1}
+.flex{display:flex;align-items:center;gap:8px}
+.top{display:flex;align-items:center;gap:6px;padding:8px 12px;background:#07080a;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top .v{padding:6px 14px;border-radius:99px;color:var(--muted);border:1px solid transparent;cursor:pointer;position:relative}
+.top .v.on{background:var(--card);color:var(--text);border-color:var(--border)}
+.badge{position:absolute;top:-4px;right:-4px;background:var(--danger);color:#fff;font-size:10px;border-radius:99px;padding:0 6px}
+.layout{display:grid;grid-template-columns:1fr 280px;gap:12px;padding:12px;min-height:calc(100vh - 50px)}
+.guide{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px;align-self:start;position:sticky;top:12px}
+.guide h4{margin:0 0 6px}
+.guide li{margin:6px 0;color:var(--muted)}.guide li.done{color:var(--accent)}.guide li.done:before{content:"✓ "}
+@media (max-width:900px){.layout{grid-template-columns:1fr}.guide{position:static;order:-1}}
+.browser{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column;min-height:620px}
+.btabs{background:#1a1d23;display:flex;gap:2px;padding:6px 6px 0}
+.btab{background:var(--chrome);padding:5px 12px;border-radius:8px 8px 0 0;font-size:12px;display:flex;gap:6px;align-items:center;max-width:260px;white-space:nowrap;overflow:hidden}
+.btab i{width:14px;height:14px;border-radius:3px;background:linear-gradient(135deg,#3b82f6,#34d399);flex:none}
+.addr{background:var(--chrome);display:flex;gap:6px;align-items:center;padding:6px 8px}
+.addr .url{flex:1;background:#17191e;border-radius:99px;padding:4px 14px;font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap}
+.addr button{padding:3px 10px;font-size:12px}
+.bm{background:var(--chrome);border-top:1px solid #333842;padding:4px 8px;display:flex;gap:4px;flex-wrap:wrap;font-size:12px}
+.bm a{color:var(--text);padding:2px 8px;border-radius:6px;background:#343944}
+.bm a.inv{background:#3a3115;color:var(--warn)}
+.page{flex:1;position:relative;overflow:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.mid{display:grid;place-items:center;padding:28px 14px}
+.box{width:100%;max-width:380px}
+.logo{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:19px}
+.logo i{width:30px;height:30px;border-radius:7px;background:linear-gradient(135deg,#3b82f6,#34d399)}
+.pcname{text-align:center;margin:4px 0 16px;font-size:13px;color:var(--muted)}.pcname b{color:var(--text)}
+label.f{display:block;color:var(--muted);font-size:12px;margin:12px 0 4px}
+.err{color:var(--danger);font-size:13px;min-height:20px;margin-top:6px}
+.code{font:700 34px Consolas,monospace;letter-spacing:7px;text-align:center;margin:12px 0}
+.ring{width:48px;height:48px;margin:8px auto;border-radius:50%;border:4px solid var(--line);border-top-color:var(--accent);animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.role{display:flex;gap:10px;align-items:center;background:var(--inset);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+.pill{display:inline-block;font-size:11px;padding:0 8px;border-radius:99px;color:var(--accent);border:1px solid #2c5a48}
+.app{display:grid;grid-template-columns:190px 1fr;min-height:100%}
+.side{background:var(--panel);border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column}
+.side .pcbox{background:var(--inset);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:10px 0 12px;font-size:12px}
+.side .pcbox b{display:block;font-size:13px}
+.nav{display:block;padding:7px 10px;border-radius:8px;color:var(--muted);margin-bottom:2px;border-left:3px solid transparent}
+.nav.on{background:#232833;color:var(--text);border-left-color:var(--accent);font-weight:700}
+.me{margin-top:auto;border-top:1px solid var(--line);padding-top:8px;font-size:12px}
+.main{padding:18px}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#666}.dot.run{background:var(--accent)}
+.pop{position:absolute;left:200px;top:70px;width:300px;z-index:3;box-shadow:0 10px 30px #000a}
+@media (max-width:640px){.app{grid-template-columns:1fr}.side{border-right:0;border-bottom:1px solid var(--line)}.me{margin-top:8px}.pop{left:10px;right:10px;width:auto}}
+.home{display:flex;gap:14px;padding:10px 12px;background:#121418;border-top:1px solid var(--line);font-size:11px;align-items:center;flex-wrap:wrap}
+.home .ic{display:flex;flex-direction:column;align-items:center;gap:3px;width:72px;text-align:center;cursor:pointer}
+.home .ic i{width:42px;height:42px;border-radius:11px;background:linear-gradient(135deg,#3b82f6,#34d399);display:grid;place-items:center;font-style:normal;font-weight:700}
+.win{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg)}
+.win .tb{background:#1f232b;padding:6px 12px;font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.win .wb{padding:16px;display:grid;gap:12px}
+.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}
+.qr{width:120px;height:120px;background:repeating-conic-gradient(#e6e8ec 0 25%,#0f1115 0 50%) 0 0/15px 15px;border:7px solid #e6e8ec;border-radius:6px;flex:none}
+.alert{border:1px solid var(--warn);background:#2a2210}
+.phone{width:340px;max-width:100%;margin:0 auto;border:10px solid #22252c;border-radius:32px;background:var(--bg);min-height:640px;overflow:hidden;display:flex;flex-direction:column}
+.phone .sb{display:flex;justify-content:space-between;font-size:11px;padding:6px 16px;color:var(--muted)}
+.phone .ah{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.phone .pb{flex:1;padding:12px;overflow:auto}
+.pcsel{flex:1;background:var(--inset);border:1px solid var(--border);border-radius:8px;padding:6px 10px;cursor:pointer;font-size:13px}
+.pclist .pc{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);margin-bottom:8px;cursor:pointer}
+.pclist .pc i{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#3b82f6,#34d399);display:grid;place-items:center;font-style:normal}
+.sheet{position:absolute;inset:auto 0 0 0;background:var(--panel);border-top:1px solid var(--border);border-radius:16px 16px 0 0;padding:14px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#232833;border:1px solid var(--border);padding:8px 18px;border-radius:99px;display:none;z-index:9;max-width:90vw}
+</style>
+</head>
+<body>
+<div class="top" id="top"></div>
+<div class="layout"><div id="view"></div><div class="guide" id="guide"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+// ================= 仮の世界 =================
+const PCS = {
+  a: { name: "sunaneko の PC", host: "192.168.1.20:8080", where: "家の中(LAN)", owner: "sunaneko",
+       accounts: { sunaneko: { role: "オーナー", pw: "x", devices: ["Windows 版(この PC)"] }, admin1: { role: "管理者", pw: "x", devices: ["Chrome (Mac)"] } },
+       servers: [["survival", "run", "Paper 1.21.4", 3], ["creative", "stop", "Vanilla 1.21.4", 0]], invites: [], pending: [] },
+  b: { name: "たろう の PC", host: "100.101.7.3:8080", where: "Tailscale", owner: "taro",
+       accounts: { taro: { role: "オーナー", pw: "x", devices: ["Windows 版(この PC)"] }, player1: { role: "見るだけ", pw: "pass1234", devices: [] } },
+       servers: [["modpack", "run", "Forge 1.20.1", 5]], invites: [], pending: [] },
+};
+const ROLE_TEXT = { "管理者": "設定の変更・削除・作成までできます", "オペレーター": "起動・停止・コマンド・バックアップができます", "見るだけ": "状態とコンソールを見られます" };
+const W = {
+  view: "browser",
+  br: { url: null, path: "blank", sess: {}, bookmarks: [], inbox: [], homeIcons: [], pop: false, err: "", nav: "dash" },
+  win: { pc: "a", invRole: "オペレーター", lastInvite: null },
+  ph: { pcs: [], cur: null, screen: "list", sess: {}, sheet: false, err: "" },
+  done: {},
+};
+const INIT = JSON.stringify({ PCS, W });
+function reset() { const s = JSON.parse(INIT); Object.assign(PCS, s.PCS); Object.assign(W, s.W); render(); }
+const DEV_BROWSER ="Chrome (Windows)", DEV_APP = "MCSM アプリ (Pixel 8)";
+const $ = (s) => document.querySelector(s);
+const code6 = () => String(Math.floor(100000 + Math.random() * 900000));
+const fmt = (c) => c.slice(0, 3) + " " + c.slice(3);
+function toast(t) { const e = $("#toast"); e.innerHTML = t; e.style.display = "block"; clearTimeout(e._t); e._t = setTimeout(() => (e.style.display = "none"), 3200); }
+function mark(k) { W.done[k] = true; }
+
+// ================= PC 側のログインの仕組み(仮)=================
+function tryLogin(pcId, name, pw, device) {
+  const pc = PCS[pcId], acc = pc.accounts[name];
+  if (!acc || acc.pw !== pw) return { err: "名前かパスワードが違います" };
+  if (acc.devices.includes(device)) return { ok: true };
+  const c = code6();
+  pc.pending.push({ kind: "login", account: name, device, code: c });
+  return { pending: true, code: c };
+}
+function signup(pcId, token, name, pw, device) {
+  const pc = PCS[pcId], inv = pc.invites.find((i) => i.token === token);
+  if (!inv || inv.used) return { err: "この招待リンクは使えません" };
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) return { err: "名前は英数字と _ で 3〜16 文字" };
+  if (pc.accounts[name]) return { err: "その名前はもう使われています" };
+  if (pw.length < 8) return { err: "パスワードは 8 文字以上" };
+  inv.used = true;
+  pc.accounts[name] = { role: inv.role, pw, devices: [], waiting: true };
+  const c = code6();
+  pc.pending.push({ kind: "account", account: name, device, code: c });
+  return { pending: true, code: c };
+}
+function decide(pcId, i, ok) {
+  const pc = PCS[pcId], p = pc.pending.splice(i, 1)[0];
+  const acc = pc.accounts[p.account];
+  if (ok) { acc.devices.push(p.device); acc.waiting = false; }
+  else if (p.kind === "account") delete pc.accounts[p.account];
+  for (const s of [W.br.sess[pcId], W.ph.sess[pcId]]) {
+    if (s && s.state === "pending" && s.code === p.code) s.state = ok ? "ok" : "denied";
+  }
+  if (ok) mark(p.device === DEV_APP ? "appApproved" : pcId === "a" ? "aApproved" : "bApproved");
+  toast(ok ? `許可しました: ${p.account}(${p.device})` : "拒否しました");
+  render();
+}
+const pendingCount = () => PCS.a.pending.length + PCS.b.pending.length;
+
+// ================= 上の切り替えと案内 =================
+function renderTop() {
+  const v = (k, label, badge) => `<span class="v${W.view === k ? " on" : ""}" onclick="W.view='${k}';render()">${label}${badge ? `<span class="badge">${badge}</span>` : ""}</span>`;
+  $("#top").innerHTML = `<b style="margin-right:8px">MCSM 全体モックアップ</b>${v("browser", "🌐 player1 のブラウザ")}${v("phone", "📱 player1 のスマホ(アプリ)")}${v("win", "🖥 PC 側(Windows 版)", pendingCount())}
+   <span class="grow"></span><a class="small" onclick="reset()">最初から</a>`;
+}
+function renderGuide() {
+  const li = (k, t) => `<li class="${W.done[k] ? "done" : ""}">${t}</li>`;
+  $("#guide").innerHTML = `<h4>ためすこと</h4><div class="small muted">player1 は、たろうの PC にアカウントがあり、sunaneko の PC には招待されるところ、という想定。</div><ol style="padding-left:18px;margin:8px 0">
+   ${li("bLogin", "ブラウザ: ブックマーク「たろう の PC」を開いて player1 / pass1234 でログイン")}
+   ${li("bApproved", "PC 側: たろう の PC を選び、番号を見て許可")}
+   ${li("invite", "PC 側: sunaneko の PC で招待を作り、player1 に送る")}
+   ${li("signup", "ブラウザ: 届いた招待を開いてアカウントを作る")}
+   ${li("aApproved", "PC 側: sunaneko の PC で許可")}
+   ${li("home", "ブラウザ: 「＋ホーム画面」を 2 台ぶん。アイコンの名前で見分ける")}
+   ${li("which", "ブラウザ: 左の PC 名の「ほかの PC は?」を開く")}
+   ${li("appAdd", "スマホ: アプリに 2 台とも登録する")}
+   ${li("appApproved", "PC 側: アプリの端末を許可")}
+   ${li("appSwitch", "スマホ: 上の PC 名から切り替える")}
+  </ol><div class="small muted">赤い数字 = PC に許可待ちがある</div>`;
+}
+
+// ================= ブラウザ(PC ごとに別のサイト・別のログイン)=================
+function brOpen(pcId, path) {
+  W.br.url = pcId; W.br.path = path; W.br.err = ""; W.br.pop = false;
+  if (!W.br.bookmarks.includes(pcId) && path !== "invite") W.br.bookmarks.push(pcId);
+  render();
+}
+function renderBrowser() {
+  const b = W.br, pc = b.url && PCS[b.url];
+  const url = pc ? `http://${pc.host}/${b.path === "invite" ? "invite/" + b.token : ""}` : "";
+  const ids = [...new Set(["b", ...b.bookmarks])];
+  const bms = ids.map((id) => `<a onclick="brOpen('${id}','app')">🔖 ${PCS[id].name}</a>`).join("");
+  const inbox = b.inbox.map((m, i) => m.opened ? "" : `<a class="inv" onclick="openInvite(${i})">✉ ${PCS[m.pc].name} からの招待(LINE)</a>`).join("");
+  const home = b.homeIcons.length ? `<div class="home"><span class="muted">ホーム画面:</span>${b.homeIcons.map((id) => `<div class="ic" onclick="brOpen('${id}','app')"><i>${PCS[id].owner[0].toUpperCase()}</i>${PCS[id].name}</div>`).join("")}</div>` : "";
+  return `<div class="browser">
+   <div class="btabs"><div class="btab"><i></i>${pc ? "MCSM - " + pc.name : "新しいタブ"}</div></div>
+   <div class="addr"><span class="muted">←</span><div class="url">${url || "アドレスを入力"}</div>${pc ? `<button onclick="addHome()">＋ホーム画面</button>` : ""}</div>
+   <div class="bm">${bms}${inbox}</div>
+   <div class="page">${brPage()}</div>${home}</div>`;
+}
+function addHome() {
+  const id = W.br.url;
+  if (!W.br.homeIcons.includes(id)) W.br.homeIcons.push(id);
+  if (W.br.homeIcons.length >= 2) mark("home");
+  toast(`ホーム画面に「${PCS[id].name}」を追加しました`);
+  render();
+}
+function openInvite(i) { const m = W.br.inbox[i]; m.opened = true; W.br.token = m.token; brOpen(m.pc, "invite"); }
+function brPage() {
+  const b = W.br, id = b.url;
+  if (!id) return `<div class="mid"><div class="muted center">新しいタブ<br><span class="small">ブックマークか、届いた招待から開いてください</span></div></div>`;
+  const pc = PCS[id], s = b.sess[id];
+  const head = `<div class="logo"><i></i>MCSM</div><div class="pcname">🖥 <b>${pc.name}</b></div>`;
+  if (b.path === "invite") return invitePage(id, head);
+  if (s && s.state === "pending") return `<div class="mid"><div class="box card center">${head}<h3 style="margin:0">PC で許可してください</h3>
+    <p class="muted small">はじめての端末です。${pc.name}に出ている番号と同じか確かめて、許可してもらってください。</p><div class="code">${fmt(s.code)}</div><div class="ring"></div>
+    <p class="muted small">許可されると自動で進みます</p><button class="w" onclick="delete W.br.sess['${id}'];render()">やめる</button></div></div>`;
+  if (s && s.state === "denied") { delete b.sess[id]; b.err = "許可されませんでした。もう一度ためしてください。"; }
+  if (!b.sess[id] || b.sess[id].state !== "ok") return loginPage(id, head);
+  return appPage(id);
+}
+function loginPage(id, head) {
+  return `<div class="mid"><div class="box card">${head}
+   <label class="f">名前</label><input id="ln" value="player1"><label class="f">パスワード</label><input id="lp" type="password" value="${id === "b" ? "pass1234" : "newpass99"}">
+   <div class="err">${W.br.err}</div><button class="pri w" onclick="brLogin('${id}')">ログイン</button>
+   <p class="muted small center" style="margin-top:14px">アカウントがない人は、PC の持ち主に招待リンクをもらってください</p></div></div>`;
+}
+function brLogin(id) {
+  const name = $("#ln").value.trim(), r = tryLogin(id, name, $("#lp").value, DEV_BROWSER);
+  if (r.err) { W.br.err = r.err; return render(); }
+  W.br.sess[id] = r.ok ? { state: "ok", name } : { state: "pending", code: r.code, name };
+  if (id === "b") mark("bLogin");
+  W.br.err = ""; render();
+  if (r.pending) toast("PC 側に許可の確認が出ました。上の「🖥 PC 側」で許可してください");
+}
+function invitePage(id, head) {
+  const pc = PCS[id], inv = pc.invites.find((i) => i.token === W.br.token);
+  if (!inv || inv.used) return `<div class="mid"><div class="box card center">${head}<h3>この招待リンクは使えません</h3><p class="muted small">期限切れか、もう使われています。</p><button class="w" onclick="brOpen('${id}','app')">ログイン画面へ</button></div></div>`;
+  return `<div class="mid"><div class="box card">${head}<h3 class="center" style="margin:0">招待されています</h3>
+   <div class="role"><span style="font-size:22px">✉</span><div><b>${pc.name}</b> から<br><span class="small muted">役割 <span class="pill">${inv.role}</span> ・ ${ROLE_TEXT[inv.role]}</span></div></div>
+   <label class="f">名前(英数字と _ 、3〜16 文字)</label><input id="sn" value="player1">
+   <label class="f">パスワード(8 文字以上)</label><input id="sp" type="password" value="newpass99">
+   <div class="err">${W.br.err}</div><button class="pri w" onclick="brSignup('${id}')">作って、PC の許可を待つ</button>
+   <p class="small muted center">ほかの PC のアカウントとは別のアカウントになります</p></div></div>`;
+}
+function brSignup(id) {
+  const name = $("#sn").value.trim(), r = signup(id, W.br.token, name, $("#sp").value, DEV_BROWSER);
+  if (r.err) { W.br.err = r.err; return render(); }
+  W.br.sess[id] = { state: "pending", code: r.code, name };
+  mark("signup"); W.br.path = "app"; W.br.err = "";
+  if (!W.br.bookmarks.includes(id)) W.br.bookmarks.push(id);
+  toast("PC 側に「新しいアカウント」が出ました。上の「🖥 PC 側」で許可してください");
+  render();
+}
+function appPage(id) {
+  const pc = PCS[id], s = W.br.sess[id], acc = pc.accounts[s.name];
+  const nav = (k, t) => `<a class="nav${W.br.nav === k ? " on" : ""}" onclick="W.br.nav='${k}';render()">${t}</a>`;
+  const servers = pc.servers.map(([n, st, type, pl]) => `<div class="card"><div class="flex"><span class="dot ${st}"></span><b class="grow">${n}</b><span class="small muted">${st === "run" ? "稼働中" : "停止"}</span></div><div class="small muted">${type} ・ ${pl}人</div></div>`).join("");
+  const main = W.br.nav === "account"
+    ? `<h2 style="margin-top:0">アカウント</h2><div class="card"><b>${s.name}</b> <span class="pill">${acc.role}</span><div class="small muted" style="margin-top:6px">${pc.name} のアカウントです。ほかの PC のアカウントとは別です。</div>
+       <div style="margin-top:10px"><b class="small">ログインしている端末</b>${acc.devices.map((d) => `<div class="row small">${d.includes("アプリ") ? "📱" : "🌐"} ${d}${d === DEV_BROWSER ? ' <span class="muted">(この端末)</span>' : ""}</div>`).join("")}</div></div>`
+    : `<h2 style="margin-top:0">サーバー</h2><div class="grid">${servers}</div><p class="small muted">(中身は前のラフと同じ。ここでは省略)</p>`;
+  return `<div class="app"><div class="side">
+    <div class="logo" style="justify-content:flex-start;font-size:16px"><i style="width:24px;height:24px"></i>MCSM</div>
+    <div class="pcbox"><span class="muted">つないでいる PC</span><b>🖥 ${pc.name}</b><span class="muted">${pc.where}</span><br><a onclick="W.br.pop=!W.br.pop;mark('which');render()">ほかの PC は?</a></div>
+    ${nav("dash", "ダッシュボード")}${nav("list", "サーバー一覧")}${nav("account", "アカウント")}
+    <div class="me"><b>${s.name}</b> <span class="pill">${acc.role}</span><br><a class="muted" onclick="delete W.br.sess['${id}'];render()">ログアウト</a></div></div>
+    <div class="main">${main}</div></div>
+    ${W.br.pop ? `<div class="card pop"><b>ほかの人の MCSM を開くには</b><p class="small muted">Web版は PC ごとに別のページです。ここから別の PC には移れません。</p>
+     <ul class="small muted" style="padding-left:18px"><li>ブックマークか、ホーム画面のアイコンから開く(名前は PC の名前になります)</li><li>何台も使うなら MCSM アプリが便利です。登録した PC を上から切り替えられます</li></ul>
+     <button class="w" onclick="addHome()">この PC をホーム画面に追加</button><button class="w" style="margin-top:6px" onclick="W.br.pop=false;render()">閉じる</button></div>` : ""}`;
+}
+
+// ================= PC 側(Windows 版)=================
+function renderWin() {
+  const w = W.win, pc = PCS[w.pc];
+  const sel = Object.entries(PCS).map(([id, p]) => `<button class="${id === w.pc ? "pri" : ""}" onclick="W.win.pc='${id}';render()">${p.name}${p.pending.length ? ` (${p.pending.length})` : ""}</button>`).join(" ");
+  const pend = pc.pending.map((p, i) => `<div class="card alert"><b>${p.kind === "account" ? "新しいアカウント" : "新しい端末からのログイン"}</b>
+    <div class="role"><span style="font-size:20px">${p.device.includes("アプリ") ? "📱" : "🌐"}</span><div><b>${p.account}</b> ・ ${p.device}<br><span class="small muted">${pc.where}</span></div></div>
+    <div class="small muted">相手の画面の番号と同じですか?</div><div class="code" style="font-size:28px">${fmt(p.code)}</div>
+    <div class="flex"><button class="dan grow" onclick="decide('${w.pc}',${i},false)">拒否</button><button class="pri grow" onclick="decide('${w.pc}',${i},true)">許可</button></div></div>`).join("");
+  const accs = Object.entries(pc.accounts).map(([n, a]) => `<div class="row"><b>${a.role === "オーナー" ? "👑 " : ""}${n}</b><span class="pill">${a.role}</span><span class="grow"></span><span class="small muted">${a.waiting ? "許可待ち" : a.devices.length + " 台"}</span></div>`).join("");
+  const inv = w.lastInvite && pc.invites.find((i) => i.token === w.lastInvite && !i.used);
+  return `<div class="win"><div class="tb">🖥 Windows 版 MCSM ─ API & Remote ・ アカウント<span class="grow"></span>どの PC の画面か: ${sel}</div><div class="wb">
+    ${pend || '<div class="small muted">許可待ちはありません</div>'}
+    <div class="card"><b>招待を作る</b><div class="flex" style="margin-top:8px"><select onchange="W.win.invRole=this.value">${["管理者", "オペレーター", "見るだけ"].map((r) => `<option ${r === w.invRole ? "selected" : ""}>${r}</option>`).join("")}</select><button class="pri" onclick="makeInvite()">作る</button></div>
+     ${inv ? `<div class="flex" style="margin-top:12px;align-items:flex-start"><div class="qr"></div><div class="grow small"><div class="muted">役割 ${inv.role} ・ 24 時間 ・ 1 人だけ</div><input readonly value="http://${pc.host}/invite/${inv.token}" style="font-size:11px;margin:6px 0"><button onclick="sendInvite()">player1 に LINE で送る(仮)</button></div></div>` : ""}</div>
+    <div class="card"><b>アカウント</b>${accs}</div></div></div>`;
+}
+function makeInvite() {
+  const pc = PCS[W.win.pc], t = Math.random().toString(36).slice(2, 8);
+  pc.invites.push({ token: t, role: W.win.invRole, used: false }); W.win.lastInvite = t; render();
+}
+function sendInvite() {
+  W.br.inbox.push({ pc: W.win.pc, token: W.win.lastInvite, opened: false });
+  if (W.win.pc === "a") mark("invite");
+  toast("送りました。「🌐 player1 のブラウザ」のブックマークの横に届いています");
+  render();
+}
+
+// ================= スマホ(Android アプリ)=================
+function renderPhone() { return `<div class="phone"><div class="sb"><span>12:34</span><span>📶 🔋</span></div>${phBody()}</div>`; }
+function phBody() {
+  const p = W.ph;
+  if (p.screen === "add") return `<div class="ah"><a onclick="W.ph.screen='list';render()">←</a><b>PC を追加</b></div><div class="pb">
+    <div class="card center"><div class="qr" style="margin:0 auto"></div><p class="small muted">PC の MCSM に出ている QR を読む</p></div>
+    <p class="small muted" style="margin:12px 0 6px">(仮)読んだことにする PC:</p>
+    ${Object.entries(PCS).filter(([id]) => !p.pcs.includes(id)).map(([id, pc]) => `<button class="w" style="margin-bottom:6px" onclick="phPick('${id}')">${pc.name} の QR</button>`).join("") || '<div class="small muted">どちらも登録済み</div>'}</div>`;
+  if (p.screen === "login") {
+    const pc = PCS[p.cur], s = p.sess[p.cur];
+    if (s && s.state === "pending") return `<div class="ah"><b>${pc.name}</b></div><div class="pb center"><h3>PC で許可してください</h3><p class="small muted">${pc.name}に出ている番号と同じか確かめてもらってください</p><div class="code">${fmt(s.code)}</div><div class="ring"></div></div>`;
+    if (s && s.state === "ok") { p.screen = "servers"; if (!p.pcs.includes(p.cur)) p.pcs.push(p.cur); if (p.pcs.length >= 2) mark("appAdd"); return phBody(); }
+    if (s && s.state === "denied") { delete p.sess[p.cur]; p.err = "許可されませんでした"; }
+    return `<div class="ah"><a onclick="W.ph.screen='list';render()">←</a><b>${pc.name} にログイン</b></div><div class="pb">
+      <label class="f">名前</label><input id="pn" value="player1"><label class="f">パスワード</label><input id="pp" type="password" value="${p.cur === "b" ? "pass1234" : "newpass99"}">
+      <div class="err">${p.err}</div><button class="pri w" onclick="phLogin()">ログイン</button>
+      <p class="small muted">Web版と同じアカウントです</p></div>`;
+  }
+  if (p.screen === "servers") {
+    const pc = PCS[p.cur];
+    return `<div class="ah"><div class="pcsel" onclick="W.ph.sheet=true;render()">🖥 ${pc.name} ▾</div></div><div class="pb" style="position:relative;min-height:520px">
+      ${pc.servers.map(([n, st, type, pl]) => `<div class="card" style="margin-bottom:8px"><div class="flex"><span class="dot ${st}"></span><b class="grow">${n}</b><span class="small muted">${pl}人</span></div><div class="small muted">${type}</div></div>`).join("")}
+      ${p.sheet ? `<div class="sheet"><b>PC を切り替える</b>${p.pcs.map((id) => `<div class="row" style="cursor:pointer" onclick="phSwitch('${id}')">${id === p.cur ? "✓" : "　"} 🖥 ${PCS[id].name}<span class="grow"></span><span class="small muted">${PCS[id].where}</span></div>`).join("")}
+        <button class="w" style="margin-top:8px" onclick="W.ph.sheet=false;W.ph.screen='add';render()">＋ PC を追加</button></div>` : ""}</div>`;
+  }
+  return `<div class="ah"><b class="grow">MCSM</b></div><div class="pb pclist">
+    ${p.pcs.map((id) => `<div class="pc" onclick="W.ph.cur='${id}';W.ph.screen='servers';render()"><i>🖥</i><div class="grow"><b>${PCS[id].name}</b><div class="small muted">${PCS[id].where}</div></div>›</div>`).join("") || '<div class="muted small center" style="margin:30px 0">まだ PC がありません</div>'}
+    <button class="pri w" onclick="W.ph.screen='add';render()">＋ PC を追加(QR を読む)</button></div>`;
+}
+function phPick(id) { W.ph.cur = id; W.ph.screen = "login"; W.ph.err = ""; render(); }
+function phLogin() {
+  const id = W.ph.cur, name = $("#pn").value.trim();
+  const r = tryLogin(id, name, $("#pp").value, DEV_APP);
+  if (r.err) { W.ph.err = r.err + (PCS[id].accounts[name] ? "" : "(先にブラウザでアカウントを作ってください)"); return render(); }
+  W.ph.sess[id] = r.ok ? { state: "ok" } : { state: "pending", code: r.code };
+  render(); if (r.pending) toast("PC 側に許可の確認が出ました");
+}
+function phSwitch(id) { W.ph.cur = id; W.ph.sheet = false; if (W.ph.pcs.length >= 2) mark("appSwitch"); toast(`${PCS[id].name} に切り替えました`); render(); }
+
+function render() {
+  renderTop(); renderGuide();
+  $("#view").innerHTML = W.view === "browser" ? renderBrowser() : W.view === "win" ? renderWin() : renderPhone();
+}
+render();
+</script>
+</body>
+</html>

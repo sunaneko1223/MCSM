@@ -1,6 +1,6 @@
 [project]
 name = "mcsm"
-version = "0.4.2"
+version = "0.5.0"
 description = "MCSM: Minecraft のサーバー管理アプリ"
 requires-python = ">=3.11"
 dependencies = ["psutil", "fastapi", "uvicorn[standard]", "httpx", "websockets", "cryptography", "discord.py"]

@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from ..core.webauth import AuthError, WebAuth, can_see
 
 COOKIE = "mcsm_dev"
+HW_HEADER = "x-mcsm-device"  # アプリの端末の印(BAN 用。PC ごとに違う値)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_WORLD_UPLOAD = 2 * 1024 * 1024 * 1024  # ワールドは大きいので別の上限
@@ -33,9 +34,9 @@ MAX_API_BODY = 1024 * 1024  # 中の API へ渡す内容
 EXPORT_TTL = 3600  # 書き出した zip をダウンロードできる時間(秒)
 
 # 役割ごとにできること
-VIEW, OPERATE, ADMIN, DENY = "view", "operate", "admin", "deny"
+VIEW, OPERATE, ADMIN, OWNER, DENY = "view", "operate", "admin", "owner", "deny"
 LEVEL = {"viewer": 0, "operator": 1, "admin": 2}
-NEED = {VIEW: 0, OPERATE: 1, ADMIN: 2}
+NEED = {VIEW: 0, OPERATE: 1, ADMIN: 2, OWNER: 2}  # オーナーは管理者でもある(下の check で更にオーナーかを見る)
 S = r"/servers/(?P<server>[^/]+)"
 RULES: list[tuple[str, str, str]] = [
     # ---- 見る ----
@@ -77,13 +78,19 @@ RULES: list[tuple[str, str, str]] = [
     ("GET", r"/pocketmine/[^/]+/php", ADMIN),
     ("POST", r"/servers/create", ADMIN),
     ("POST", r"/jobs/[^/]+/cancel", ADMIN),
-    # Web版のアカウント・端末の管理(スマホのアプリの「API & Remote」から。管理者だけ)
-    ("GET", r"/web/overview", ADMIN),
-    ("POST", r"/web/invites", ADMIN),
-    ("POST", r"/web/pending/[^/]+", ADMIN),
-    ("PUT", r"/web/accounts/[^/]+", ADMIN),
-    ("DELETE", r"/web/accounts/[^/]+", ADMIN),
-    ("DELETE", r"/web/devices/[^/]+", ADMIN),
+    ("POST", S + r"/icon", ADMIN),
+    ("GET", r"/system", ADMIN),
+    ("POST", r"/plan", ADMIN),
+    # Web版のアカウント・端末の管理(オーナーだけ)
+    ("GET", r"/web/overview", OWNER),
+    ("POST", r"/web/invites", OWNER),
+    ("POST", r"/web/pending/[^/]+", OWNER),
+    ("PUT", r"/web/accounts/[^/]+", OWNER),
+    ("DELETE", r"/web/accounts/[^/]+", OWNER),
+    ("DELETE", r"/web/devices/[^/]+", OWNER),
+    ("POST", r"/web/accounts/[^/]+/ban", OWNER),
+    ("DELETE", r"/web/bans/[^/]+", OWNER),
+    ("PUT", r"/web/accounts/[^/]+/password", OWNER),
     # ここにないもの(AI連携・コアの終了・ファイアウォール(PCで管理者の確認が出る)・
     # PCのファイルの場所を指定する操作(取り込み・書き出し・ファイルから追加)など)は通さない
 ]
@@ -130,6 +137,11 @@ def web_jvm_args_ok(raw) -> bool:
     return True
 
 
+def java_paths(listing: dict) -> set[str]:
+    """/java/installs の返事から、選んでよい Java の場所(MCSM が入れたものと、PC で見つけたもの)。"""
+    return {str(j.get("path")) for key in ("managed", "others") for j in listing.get(key) or []}
+
+
 def clean_settings(d: dict) -> dict:
     """管理者以外に返す設定。PC の中の場所・起動の設定・一覧にない項目(rcon.password など)は見せない。"""
     out = {k: v for k, v in d.items() if k not in ("dir", "launch")}
@@ -142,6 +154,8 @@ _ACCOUNT_PATH = re.compile(r"^/web/(accounts|pending)/[^/]+$")
 
 def grants_admin(method: str, path: str, d: dict) -> bool:
     """Web から管理者を増やそうとしているか(管理者を増やすのは PC の画面だけ)。"""
+    if method == "POST" and path == "/web/invites":
+        return d.get("role") == "admin"
     if method not in ("POST", "PUT") or not _ACCOUNT_PATH.match(path):
         return False
     if path.startswith("/web/pending/") and not d.get("approve"):
@@ -179,15 +193,24 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     def err(code: str, message: str, status: int = 400) -> JSONResponse:
         return JSONResponse({"error": code, "message": message}, status_code=status)
 
-    def set_cookie(resp: Response, req: Request, value: str) -> None:
+    def set_cookie(resp: Response, req: Request, value: str, persistent: bool = True) -> None:
         secure = req.url.scheme == "https" or req.headers.get("x-forwarded-proto") == "https"
-        resp.set_cookie(COOKIE, value, max_age=400 * 24 * 3600, httponly=True, samesite="strict", secure=secure, path="/")
+        age = 400 * 24 * 3600 if persistent else None  # 偽ならブラウザを閉じるまで
+        resp.set_cookie(COOKIE, value, max_age=age, httponly=True, samesite="strict", secure=secure, path="/")
+
+    def pc_name() -> str:
+        return service.pc_name() if hasattr(service, "pc_name") else ""
 
     def user(req) -> dict | None:
         return auth.session(req.cookies.get(COOKIE), client_ip(req))
 
+    def hw(req) -> str:
+        return req.headers.get(HW_HEADER, "")[:64]
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        if auth.is_banned_ip(client_ip(request)):
+            return err("banned", "この接続は BAN されています", 403)
         # 別のサイトからの書き込み(CSRF)を防ぐ: 書き込みには MCSM の画面だけが付ける印が要る
         if request.url.path.startswith("/web/api/") and request.method not in ("GET", "HEAD") and request.headers.get("x-mcsm") != "1":
             return err("csrf", "この操作は MCSM の画面からだけできます", 403)
@@ -229,7 +252,14 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     async def invite_check(tok: str, request: Request):
         if not remote and not is_lan(client_ip(request)):
             return err("lan_only", "招待リンクは、PC と同じ Wi-Fi の中からだけ開けます", 403)
-        return {"ok": auth.invite_ok(tok), "pc": service.pc_name() if hasattr(service, "pc_name") else ""}
+        try:
+            info = auth.invite_info(tok, request.cookies.get(COOKIE), hw(request))
+        except AuthError as e:
+            return err(e.code, e.message, 403)
+        out = {"ok": info["ok"], "pc": pc_name(), "pc_id": auth.pc_id()}
+        if info["ok"]:
+            out |= {k: info[k] for k in ("role", "role_label", "expires")}
+        return out
 
     async def body(request: Request) -> dict:
         raw = await read_limited(request, MAX_AUTH_BODY)
@@ -255,9 +285,11 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                 str(d.get("password", "")),
                 request.headers.get("user-agent", "")[:300],
                 ip,
+                request.cookies.get(COOKIE),
+                hw(request),
             )
         except AuthError as e:
-            return err(e.code, e.message)
+            return err(e.code, e.message, 403 if e.code == "banned" else 400)
         resp = JSONResponse({"state": "pending", "code": p["code"], "kind": p["kind"], "expires": p["expires"]})
         set_cookie(resp, request, tok)
         return resp
@@ -273,18 +305,20 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
                 request.cookies.get(COOKIE),
                 request.headers.get("user-agent", "")[:300],
                 client_ip(request),
+                hw(request),
             )
         except AuthError as e:
             return err(e.code, e.message, 429 if e.code == "locked" else 400)
         resp = JSONResponse(auth.status(tok))
-        set_cookie(resp, request, tok)
+        set_cookie(resp, request, tok, d.get("remember") is not False)
         return resp
 
     @app.get("/web/api/auth/status")
     async def status(request: Request):
         st = auth.status(request.cookies.get(COOKIE))
+        st["pc_id"] = auth.pc_id()  # アプリがログインの前に覚えて、端末の印(BAN 用)に使う
+        st["pc"] = pc_name()  # ログインの前の画面にも、どの PC かを出す
         if st["state"] == "ok":
-            st["pc"] = service.pc_name() if hasattr(service, "pc_name") else ""
             st["api"] = 1  # スマホのアプリが、PC の MCSM の新しさを見るため
             # PC につなげるアドレス(インターネット用を先に)。アプリが覚えて、つながる方を使う
             addrs: list[str] = []
@@ -313,7 +347,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             "/api/v1" + path,
             params=list(request.query_params.multi_items()),
             content=content,
-            headers=H | {"Content-Type": "application/json"},
+            headers=H | {"Content-Type": "application/json", "X-MCSM-Actor": (account or {}).get("name", "PC")},
         )
         data = r.content
         if account is not None and r.status_code == 200 and method == "GET":
@@ -340,6 +374,8 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         need, server = rule_for(method, path)
         if need == DENY:
             return err("pc_only", "この操作は PC の MCSM からだけできます", 403)
+        if need == OWNER and not account.get("owner"):
+            return err("forbidden", "この操作はオーナーだけができます", 403)
         if LEVEL[account["role"]] < NEED[need]:
             return err("forbidden", "この操作をする権限がありません", 403)
         if server is not None:
@@ -361,7 +397,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     async def _installs() -> set[str]:
         r = await inner.get("/api/v1/java/installs", headers=H)
         try:
-            return {str(j.get("path")) for j in r.json().get("installs", [])}
+            return java_paths(r.json())
         except ValueError:
             return set()
 
@@ -391,11 +427,20 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         # 管理者を増やす・管理者を変える/消すのは PC の画面だけ(乗っ取られた管理者のセッションで仲間を増やせないように)
         if grants_admin(request.method, path, d):
             return err("pc_only", "管理者にするのは PC の MCSM からだけできます", 403)
-        mt = re.fullmatch(r"/web/accounts/([^/]+)", path)
-        if mt and request.method in ("PUT", "DELETE"):
+        mt = re.fullmatch(r"/web/accounts/([^/]+)(?:/(?:ban|password))?", path)
+        if mt and request.method in ("PUT", "POST", "DELETE"):
             target = auth.account(mt.group(1))
             if target is not None and target.get("role") == "admin":
                 return err("pc_only", "管理者のアカウントは PC の MCSM からだけ変えられます", 403)
+        mp = re.fullmatch(r"/web/accounts/([^/]+)/password", path)
+        if mp and request.method == "PUT" and mp.group(1) == acc["id"]:
+            return err("pc_only", "自分のパスワードは「パスワードを変える」から変えてください", 403)
+        mq = re.fullmatch(r"/web/pending/([^/]+)", path)
+        if mq and d.get("approve") and auth.pending_role(mq.group(1)) == "admin":
+            return err("pc_only", "管理者の許可は PC の MCSM からだけできます", 403)
+        mo = re.fullmatch(r"/web/(devices|pending)/([^/]+)", path)
+        if mo and auth.touches_owner(mo.group(1), mo.group(2)):
+            return err("pc_only", "オーナーの端末は PC の MCSM からだけ変えられます", 403)
         # PC の中の好きなプログラムを動かせないように、Java の場所は MCSM が見つけたものだけ、JVM 引数はチューニングだけ
         if content and (path.endswith("/launch") or path == "/servers/create"):
             jp = d.get("java_path") or (d.get("launch") or {}).get("java_path")
@@ -444,11 +489,57 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
             r = await inner.post(
                 f"/api/v1/servers/{server}/{'plugins' if kind == 'plugin' else 'packs'}/add",
                 json={"path": str(dest), **({"which": "mods"} if which == "mods" and kind == "plugin" else {})},
-                headers=H,
+                headers=H | {"X-MCSM-Actor": acc["name"]},
             )
             return Response(r.content, status_code=r.status_code, media_type="application/json")
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    # ---------- 自分のアカウント(パスワード・端末)----------
+    @app.post("/web/api/me/password")
+    async def me_password(request: Request):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        d = await body(request)
+        try:
+            await asyncio.to_thread(
+                auth.change_own_password, u["account"]["id"], str(d.get("current", "")), str(d.get("new", "")),
+                u["device"]["id"], client_ip(request),
+            )
+        except AuthError as e:
+            return err(e.code, e.message, 429 if e.code == "locked" else 400)
+        return {"ok": True}
+
+    @app.get("/web/api/me/devices")
+    async def me_devices(request: Request):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        return {"devices": auth.own_devices(u["account"]["id"]), "current": u["device"]["id"]}
+
+    @app.delete("/web/api/me/devices/{did}")
+    async def me_device_delete(did: str, request: Request):
+        u = user(request)
+        if u is None:
+            return err("login", "ログインしてください", 401)
+        if did == u["device"]["id"]:
+            return err("invalid", "この端末は「ログアウト」から")
+        try:
+            auth.delete_own_device(u["account"]["id"], did)
+        except AuthError as e:
+            return err(e.code, e.message, 404 if e.code == "not_found" else 400)
+        return {"ok": True}
+
+    @app.get("/manifest.json")
+    async def manifest():
+        name = pc_name() or "PC"
+        icons = [{"src": f"/static/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png"} for n in (192, 512)]
+        return JSONResponse(
+            {"name": f"MCSM - {name}", "short_name": name, "start_url": "/", "display": "standalone",
+             "background_color": "#0f1115", "theme_color": "#0f1115", "icons": icons},
+            media_type="application/manifest+json",
+        )
 
     # ---------- 自分のアカウント(Discord とつなぐ)----------
     def bridge():
@@ -543,7 +634,7 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         r = await inner.post(
             f"/api/v1/servers/{server}/worlds/import",
             json={"source": str(dest), "name": name.strip(), "activate": activate in ("1", "true")},
-            headers=H,
+            headers=H | {"X-MCSM-Actor": u["account"]["name"]},
         )
         if r.status_code != 200:
             shutil.rmtree(folder, ignore_errors=True)
@@ -570,7 +661,11 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
         folder = upload_dir / ("x-" + secrets.token_hex(8))
         folder.mkdir(parents=True)
         out = folder / f"{world}.zip"
-        r = await inner.post(f"/api/v1/servers/{server}/worlds/export", json={"world": world, "out_path": str(out)}, headers=H)
+        r = await inner.post(
+            f"/api/v1/servers/{server}/worlds/export",
+            json={"world": world, "out_path": str(out)},
+            headers=H | {"X-MCSM-Actor": u["account"]["name"]},
+        )
         if r.status_code != 200:
             shutil.rmtree(folder, ignore_errors=True)
             return Response(r.content, status_code=r.status_code, media_type="application/json")
@@ -601,6 +696,9 @@ def create_web_app(local_app, token: str, auth: WebAuth, service, upload_dir: Pa
     # ---------- お知らせ ----------
     @app.websocket("/web/api/events")
     async def events(ws: WebSocket):
+        if auth.is_banned_ip(client_ip(ws)):
+            await ws.close(code=4403)
+            return
         # ほかのサイト(同じ PC の別のポートなど)からつながれないように、MCSM の画面からだけ受ける
         origin = ws.headers.get("origin")
         if origin and origin.split("://", 1)[-1] != ws.headers.get("host", ""):

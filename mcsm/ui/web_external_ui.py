@@ -158,8 +158,8 @@ class ExternalSection(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
-        v.addWidget(_lb("インターネットから使う", "H2"))
-        # ---- スイッチ・ポート ----
+        self.on_state = None  # オン・オフが分かったら呼ぶ(Web版タブがパネルを出し入れする)
+        # ---- スイッチ(Web版タブの「基本設定」に置く)・ポート ----
         self.enabled = Switch()
         self.enabled.toggled.connect(self._toggle)
         self.port = QSpinBox()
@@ -174,11 +174,6 @@ class ExternalSection(QWidget):
         v.addWidget(
             SetPanel(
                 [
-                    SetRow(
-                        "インターネットから使う",
-                        "家の外のスマホ・友達からも、HTTPS(鍵マーク)で使えます。外部サービスのアカウントはいりません。",
-                        self.enabled,
-                    ),
                     SetRow("外向けのポート", "友達が入るときの番号(TCP)。MCSM がルーター(UPnP)とファイアウォールで開けます。", self.port),
                     self.fw_row,
                 ]
@@ -325,6 +320,8 @@ class ExternalSection(QWidget):
             self.domain.setText(d.get("domain", ""))
         self.body.setVisible(bool(d["enabled"]))
         self.fw_row.setVisible(bool(d["enabled"]) and self.fw_state != "unsupported")
+        if self.on_state:
+            self.on_state(bool(d["enabled"]))
         ips, router, reached, fails = d.get("ips", {}), d.get("router", {}), d.get("reached", {}), d.get("failures", {})
         for k, (cb, ip, st) in self.fam.items():
             cb.blockSignals(True)
