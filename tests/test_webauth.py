@@ -340,3 +340,12 @@ def test_delete_own_device_only_mine(auth) -> None:
         a.delete_own_device(acc_id, someone_else)
     a.delete_own_device(acc_id, other)
     assert [d["id"] for d in a.own_devices(acc_id)] == [keep]
+
+
+@pytest.mark.parametrize("name", ["AI", "PC", "ai"])
+def test_actor_labels_cannot_be_account_names(auth, name) -> None:
+    # コンソールの「〜が停止しました」で AI・PC と見分けがつかなくなるので、アカウント名にはできない
+    a, _ = auth
+    with pytest.raises(AuthError) as e:
+        a.create_owner(name, "long-enough-password")
+    assert e.value.code == "bad_name"

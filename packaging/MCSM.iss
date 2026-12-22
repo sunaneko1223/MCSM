@@ -33,6 +33,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\LICENSE
 ; 動いている MCSM(画面・コア)は [Code] で確かめる(アプリの中からのアップデートでは、終わるのを待つ)
 CloseApplications=no
+; 動いている間、AI アプリが mcsm-mcp.exe を起動し直してもすぐ終わる(mcsm/frozen.py の setup_running)
+SetupMutex=MCSM-Setup
 
 [Languages]
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
@@ -55,7 +57,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\MCSM.exe"; Description: "MCSM を起動する"; Flags: nowait postinstall skipifsilent
 ; アプリの中からのアップデート(/SILENT)のあとは、そのまま起動し直す
-Filename: "{app}\MCSM.exe"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\MCSM.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
