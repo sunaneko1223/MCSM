@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from mcsm import mcp_server as m
@@ -70,3 +72,17 @@ def test_core_calls_say_ai_did_it(monkeypatch) -> None:
     core.info = type("I", (), {"port": 1, "token": "t"})()
     core.call("POST", "/servers/a/stop")
     assert seen.get("x-mcsm-actor") == "AI"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows のミューテックス")
+def test_setup_running_sees_the_installer_mutex() -> None:
+    import ctypes
+
+    from mcsm import frozen
+
+    assert not frozen.setup_running()
+    h = ctypes.windll.kernel32.CreateMutexW(None, False, frozen.SETUP_MUTEX)
+    try:
+        assert frozen.setup_running()
+    finally:
+        ctypes.windll.kernel32.CloseHandle(h)

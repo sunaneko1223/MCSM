@@ -65,3 +65,23 @@ def hold_mutex() -> None:
         _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX)
     except (AttributeError, OSError):
         pass
+
+
+SETUP_MUTEX = "MCSM-Setup"  # インストーラーが動いている間だけある(MCSM.iss の SetupMutex)
+
+
+def setup_running() -> bool:
+    """更新中なら True。mcsm-mcp.exe はすぐ終わって、ファイルの入れ替えを邪魔しない。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        k = ctypes.windll.kernel32
+        h = k.OpenMutexW(0x00100000, False, SETUP_MUTEX)  # SYNCHRONIZE
+    except (AttributeError, OSError):
+        return False
+    if not h:
+        return False
+    k.CloseHandle(h)
+    return True
