@@ -98,9 +98,33 @@ begin
   end;
 end;
 
+{ AI アプリ(Claude など)が動かしている mcsm-mcp.exe を止める。
+  _internal を MCSM.exe と共有しているので、動いたままだとファイルを置き換えられず、更新が元に戻ってしまう。
+  AI アプリは次に MCSM の道具を使うときに起動し直す }
+procedure StopMcpHelpers();
+var
+  Code: Integer;
+begin
+  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM mcsm-mcp.exe', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log(Format('mcsm-mcp.exe を止めました(taskkill の終了コード %d)', [Code]))
+  else
+    Log('taskkill を起動できませんでした');
+  Sleep(500);  { 止まったプロセスがファイルを手放すのを待つ }
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := WaitMcsmClosed(WizardSilent);
+end;
+
+{ 入れ始める直前(画面で「インストール」を押したあと)に止める }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopMcpHelpers();
+  Result := '';
+  { 最初の確認のあとで、AI アプリが mcsm-mcp 経由でコアを起動していることがある。もう一度待つ }
+  if not WaitMcsmClosed(WizardSilent) then
+    Result := RunningMsg;
 end;
 
 function InitializeUninstall(): Boolean;
@@ -112,6 +136,8 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
 begin
+  if CurUninstallStep = usUninstall then
+    StopMcpHelpers();  { 消すと決まってから止める(確認でやめたときは止めない) }
   if CurUninstallStep = usPostUninstall then
   begin
     { アプリ設定の「起動時に開く」でオンにした分も消す }
