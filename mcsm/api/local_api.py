@@ -61,7 +61,7 @@ class FixJavaBody(BaseModel):
 
 
 def actor(request: Request) -> str:
-    """操作した人の名前。local API はトークン必須なので、このヘッダーを付けられるのは MCSM 自身(Web の入口・AI 連携)だけ。"""
+    """操作した人の名前(表示用で、権限には使わない)。付けるのはトークンを持つ Web の入口と AI 連携。"""
     who = "".join(c for c in request.headers.get("x-mcsm-actor", "") if c.isprintable())
     return who[:32] or "PC"
 
