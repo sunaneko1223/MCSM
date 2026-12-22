@@ -57,6 +57,7 @@ class Core:
         data = None if body is None else json.dumps(body).encode("utf-8")
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Authorization", f"Bearer {info.token}")
+        req.add_header("X-MCSM-Actor", "AI")  # コンソールの「〜が停止しました」を AI にする(付けないと PC になる)
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:

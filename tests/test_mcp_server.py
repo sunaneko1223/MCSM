@@ -45,3 +45,28 @@ def test_install_plugin_asks_user() -> None:
     s.core.call = lambda *a, **k: {"job": {"id": "1"}}
     m.t_install_plugin(s, {"server": "a", "source": "modrinth", "id": "x"})
     assert s.confirmed
+
+
+def test_core_calls_say_ai_did_it(monkeypatch) -> None:
+    """コアのコンソールに「PC が停止しました」ではなく「AI が停止しました」と出るように、操作した人を付ける。"""
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(req, timeout=None):
+        seen.update({k.lower(): v for k, v in req.header_items()})
+        return Resp()
+
+    monkeypatch.setattr(m.urllib.request, "urlopen", fake_urlopen)
+    core = m.Core()
+    core.info = type("I", (), {"port": 1, "token": "t"})()
+    core.call("POST", "/servers/a/stop")
+    assert seen.get("x-mcsm-actor") == "AI"
