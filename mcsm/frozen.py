@@ -76,12 +76,21 @@ def setup_running() -> bool:
         return False
     try:
         import ctypes
+        from ctypes import wintypes
 
-        k = ctypes.windll.kernel32
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenMutexW.restype = wintypes.HANDLE
+        k.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
         h = k.OpenMutexW(0x00100000, False, SETUP_MUTEX)  # SYNCHRONIZE
+        err = ctypes.get_last_error()
     except (AttributeError, OSError):
         return False
-    if not h:
-        return False
-    k.CloseHandle(h)
-    return True
+    if h:
+        k.CloseHandle(h)
+    return _mutex_seen(h or 0, err)
+
+
+def _mutex_seen(handle: int, err: int) -> bool:
+    # 管理者として動くインストーラー(全ユーザー版)のものは開けないが、拒否(5)されたならあるということ
+    return bool(handle) or err == 5

@@ -86,3 +86,12 @@ def test_setup_running_sees_the_installer_mutex() -> None:
         assert frozen.setup_running()
     finally:
         ctypes.windll.kernel32.CloseHandle(h)
+
+
+def test_access_denied_mutex_counts_as_running() -> None:
+    from mcsm import frozen
+
+    # 全ユーザー版のインストーラーは管理者として動くので、普通の権限では開けない(エラー 5)。それでも「ある」
+    assert frozen._mutex_seen(0, 5)
+    assert not frozen._mutex_seen(0, 2)  # ERROR_FILE_NOT_FOUND: ない
+    assert frozen._mutex_seen(1234, 0)
