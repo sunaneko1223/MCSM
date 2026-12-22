@@ -157,6 +157,7 @@ class MainWindow(QMainWindow):
         self.servers: dict[str, dict] = {}
         self._logs: dict[str, deque[tuple[str, str]]] = {}
         self._log_buf: dict[str, list[tuple[str, str]]] = {}
+        self._console_stale = False  # 別の画面にいる間に、開いているサーバーのログが届いた
         self._loaded_console: set[str] = set()
         self.wizard = None
         self._job_watchers: dict[str, list] = {}
@@ -698,6 +699,9 @@ class MainWindow(QMainWindow):
             self.rail["detail"].setChecked(True)
             return
         self.stack.setCurrentIndex(page)
+        if page == PAGE_DETAIL and self._console_stale and self.detail_page.name:
+            self._console_stale = False
+            self.detail_page.console.set_lines(self.logs_for(self.detail_page.name))
         key = {PAGE_LIST: "list", PAGE_DETAIL: "detail", PAGE_SETTINGS: "settings", PAGE_REMOTE: "remote"}[page]
         self.rail[key].setChecked(True)
         if page == PAGE_LIST and hasattr(self, "servers"):
@@ -981,8 +985,11 @@ class MainWindow(QMainWindow):
         bufs, self._log_buf = self._log_buf, {}
         for name, batch in bufs.items():
             self.logs_for(name).extend(batch)
-            if name == self.detail_page.name and self.stack.currentIndex() == PAGE_DETAIL:
-                self.detail_page.append_logs(batch)
+            if name == self.detail_page.name:
+                if self.stack.currentIndex() == PAGE_DETAIL:
+                    self.detail_page.append_logs(batch)
+                else:
+                    self._console_stale = True  # 戻ったときに描き直す
 
     def _poll_stats(self) -> None:
         if not self.isVisible() or self.isMinimized():
