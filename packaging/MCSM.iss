@@ -122,19 +122,22 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopMcpHelpers();
   Result := '';
+  { 最初の確認のあとで、AI アプリが mcsm-mcp 経由でコアを起動していることがある。もう一度待つ }
+  if not WaitMcsmClosed(WizardSilent) then
+    Result := RunningMsg;
 end;
 
 function InitializeUninstall(): Boolean;
 begin
   Result := WaitMcsmClosed(UninstallSilent);
-  if Result then
-    StopMcpHelpers();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
 begin
+  if CurUninstallStep = usUninstall then
+    StopMcpHelpers();  { 消すと決まってから止める(確認でやめたときは止めない) }
   if CurUninstallStep = usPostUninstall then
   begin
     { アプリ設定の「起動時に開く」でオンにした分も消す }
