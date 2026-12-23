@@ -10,7 +10,7 @@
 
 公式ロゴは、押せない状態でも薄くしません(Paper は透明度の変更、Velocity は色の変更が禁止されているため)。
 
-Minecraft のロゴそのものは使いません(Vanilla・Bedrock はブロックのテクスチャを使っています)。
+Minecraft のロゴやテクスチャは使いません(Vanilla・Bedrock は、アプリが描く文字のアイコンです)。
 
 ## そのほかのロゴ(2026-12-05 追加)
 
@@ -21,4 +21,4 @@ bukkit / craftbukkit(同じロゴ)・spigot・bungeecord … SpigotMC / Bukkit
 forge … MinecraftForge ・ neoforge … NeoForged ・ fabric … FabricMC ・ legacy_fabric … Legacy Fabric
 quilt … QuiltMC(brand フォルダは CC0) ・ mohist … MohistMC ・ arclight … IzzelAliz / Arclight
 pocketmine … PocketMine-MP(pmmp) ・ powernukkitx … PowerNukkitX ・ waterdogpe … WaterdogPE
-bds … Minecraft の岩盤のテクスチャ(Mojang) ・ vanilla … Minecraft の草ブロック(Mojang) ・ purpur … PurpurMC
+purpur … PurpurMC

@@ -59,4 +59,4 @@ pytest tests
 
 ## ライセンス
 
-MIT License です(`LICENSE` を見てください)。Minecraft は Mojang Studios / Microsoft の商標で、MCSM は公式のものではありません。
+MIT License です(`LICENSE` を見てください)。使っている部品のライセンスは、アプリ設定 › アプリについて から見られます。Minecraft は Mojang Studios / Microsoft の商標で、MCSM は公式のものではありません。

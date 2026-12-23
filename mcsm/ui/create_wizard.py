@@ -133,7 +133,7 @@ LOGOS = {"paper": "paper.svg", "velocity": "velocity.svg"}
 LOGO_CROP = {"velocity": (30, 150, 440, 200)}  # 500×500 のうち、マークのある帯だけ
 
 
-PIXEL_LOGOS = {"fabric", "legacy_fabric", "neoforge", "bukkit", "craftbukkit", "bds", "pocketmine", "arclight", "waterdogpe"}
+PIXEL_LOGOS = {"fabric", "legacy_fabric", "neoforge", "bukkit", "craftbukkit", "pocketmine", "arclight", "waterdogpe"}
 
 
 def bundled_logo(key: str) -> Path | None:

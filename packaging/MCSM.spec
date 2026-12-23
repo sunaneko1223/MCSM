@@ -6,7 +6,9 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
-sys.path.insert(0, ROOT)  # mcsm を入れていなくても、部品と画像などを集められるように
+sys.path[:0] = [ROOT, SPECPATH]  # mcsm を入れていなくても、部品と画像などを集められるように
+import third_party  # noqa: E402(packaging/third_party.py)
+
 ICON = os.path.join(ROOT, "mcsm", "ui", "assets", "icon.ico")
 
 hidden = (
@@ -34,6 +36,12 @@ mcp = Analysis(
     excludes=excludes + ["PySide6"],
     noarchive=False,
 )
+
+# 実際に入る部品から、ライセンスの一覧を作って入れる
+LICENSES = os.path.join(workpath, "THIRD_PARTY_LICENSES.txt")
+with open(LICENSES, "w", encoding="utf-8") as f:
+    f.write(third_party.build([x[0] for a in (gui, mcp) for x in a.pure + a.binaries]))
+gui.datas.append(("THIRD_PARTY_LICENSES.txt", LICENSES, "DATA"))
 
 gui_exe = EXE(
     PYZ(gui.pure),
