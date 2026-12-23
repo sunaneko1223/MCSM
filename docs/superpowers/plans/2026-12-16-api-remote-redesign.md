@@ -272,7 +272,7 @@ def test_forget_users_removes_member(bridge) -> None:
 
 ## Part C: Windows 版の画面
 
-画面のタスクは、テストの代わりに確認用のスクリプトで画面を撮って目で見る。スクリプトは今あるものを使う: `C:/Users/sakac/AppData/Local/Temp/claude/s/803397117140/scratchpad/shots.py`(仮のコアを動かし、`MainWindow` を画面なしで開いて PNG を保存する。`QT_QPA_FONTDIR=C:/Windows/Fonts`、`appearance.apply` 済み)。消えていたら同じものを作り直す。各タスクの最後に、該当タブを開いて保存した PNG を見る。
+画面のタスクは、テストの代わりに確認用のスクリプトで画面を撮って目で見る。スクリプトは今あるものを使う: `shots.py`(仮のコアを動かし、`MainWindow` を画面なしで開いて PNG を保存する。`QT_QPA_FONTDIR=C:/Windows/Fonts`、`appearance.apply` 済み)。消えていたら同じものを作り直す。各タスクの最後に、該当タブを開いて保存した PNG を見る。
 
 ### Task 6: 開け閉めできるパネル
 

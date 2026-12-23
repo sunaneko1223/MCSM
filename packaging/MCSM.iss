@@ -44,7 +44,9 @@ Name: "desktopicon"; Description: "デスクトップにショートカットを
 Name: "startup"; Description: "Windows の起動時に MCSM を開く(タスクトレイにしまって起動)"; GroupDescription: "起動:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\MCSM\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 途中で失敗しても前の exe が残るよう、大きい _internal を先に入れる
+Source: "..\dist\MCSM\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\MCSM\*.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\MCSM"; Filename: "{app}\MCSM.exe"
@@ -61,10 +63,14 @@ Filename: "{app}\MCSM.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\_internal.old"
 
 [Code]
 const
   RunningMutex = 'MCSM-Running';
+
+var
+  OldMoved: Boolean;  { 前の _internal を _internal.old によけてある }
 
 function RunningMsg(): String;
 begin
@@ -127,6 +133,47 @@ begin
   { 最初の確認のあとで、AI アプリが mcsm-mcp 経由でコアを起動していることがある。もう一度待つ }
   if not WaitMcsmClosed(WizardSilent) then
     Result := RunningMsg;
+end;
+
+{ 前のバージョンの部品が残らないよう、_internal をよけてから入れる。
+  消すのは入れ終わってから。途中でやめたら、よけておいたものを戻す }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Dir: String;
+  i: Integer;
+begin
+  Dir := ExpandConstant('{app}\_internal');
+  if (CurStep = ssInstall) and DirExists(Dir) and FileExists(ExpandConstant('{app}\MCSM.exe')) then
+  begin
+    DelTree(Dir + '.old', True, True, True);
+    i := 0;
+    OldMoved := RenameFile(Dir, Dir + '.old');
+    while not OldMoved and (i < 10) do
+    begin
+      Sleep(500);
+      OldMoved := RenameFile(Dir, Dir + '.old');
+      i := i + 1;
+    end;
+    if not OldMoved then
+      Log('_internal をよけられないので、上書きで入れます');
+  end;
+  if CurStep = ssPostInstall then
+  begin
+    OldMoved := False;
+    DelTree(Dir + '.old', True, True, True);
+  end;
+end;
+
+procedure DeinitializeSetup();
+var
+  Dir: String;
+begin
+  if not OldMoved then
+    exit;
+  Dir := ExpandConstant('{app}\_internal');
+  DelTree(Dir, True, True, True);
+  if not RenameFile(Dir + '.old', Dir) then
+    Log('_internal を元に戻せませんでした');
 end;
 
 function InitializeUninstall(): Boolean;

@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -41,10 +43,11 @@ JAVA_LABELS = {
     8: "Java 8(1.16.5 まで)",
 }
 
+# インストーラー版だけに入る(packaging/third_party.py がビルドのときに作る)
+PARTS_LICENSES = Path(__file__).parents[2] / "THIRD_PARTY_LICENSES.txt"
+
 # 種類を選ぶ画面で使っているロゴの持ち主(アプリについて → 一覧を見る)
 LOGO_OWNERS = (
-    ("Vanilla", "Mojang Studios(草ブロックのテクスチャ)"),
-    ("Bedrock", "Mojang Studios(岩盤のテクスチャ)"),
     ("Bukkit / CraftBukkit", "Bukkit / SpigotMC"),
     ("Spigot", "SpigotMC"),
     ("Paper", "PaperMC"),
@@ -637,11 +640,16 @@ class AppSettingsPage(QWidget):
         logos = QPushButton("一覧を見る")
         logos.setMinimumWidth(96)
         logos.clicked.connect(self._show_logos)
+        parts = QPushButton("開く")
+        parts.setMinimumWidth(96)
+        parts.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(PARTS_LICENSES))))
+        parts_row = SetRow("使っている部品のライセンス", "MCSM に入っている部品の一覧と、それぞれのライセンスです。", parts)
         return SetPanel(
             [
                 SetRow("バージョン", __version__),
                 self._update_row(),
                 SetRow("ライセンス", "MIT ライセンス(無料のオープンソース)"),
+                *([parts_row] if PARTS_LICENSES.is_file() else []),
                 SetRow("サーバーソフトのロゴ", "各ロゴの権利は各プロジェクトにあります。", logos),
                 SetRow("非公式アプリ", "Mojang Studios・Microsoft とは関係ありません。"),
             ],
